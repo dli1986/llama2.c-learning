@@ -1,0 +1,1140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM 推理全景图 · llama2.c 学习笔记</title>
+<style>
+:root{
+  --bg:#0d1117; --canvas:#0a0e14; --panel:#161b22; --panel2:#1c2333; --border:#30363d; --border2:#484f58;
+  --text:#e6edf3; --text2:#c9d1d9; --dim:#8b949e;
+  --blue:#58a6ff; --orange:#f0883e; --green:#3fb950; --red:#f85149; --purple:#bc8cff; --yellow:#e3b341; --cyan:#39c5cf;
+  --sans:'Segoe UI',system-ui,-apple-system,"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif;
+  --mono:'Cascadia Code',Consolas,"JetBrains Mono","DejaVu Sans Mono",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans)}
+a{color:var(--blue)}
+code{font-family:var(--mono);font-size:.88em;background:#1f2937;color:var(--orange);padding:1px 5px;border-radius:4px;font-variant-ligatures:none;word-break:break-word}
+/* top bar */
+header{padding:14px 24px 10px;border-bottom:1px solid var(--border);background:var(--bg)}
+.crumb{font-size:12.5px;color:var(--dim)}
+.crumb a{color:var(--text2);font-weight:600;text-decoration:none}
+.crumb a:hover{color:var(--blue)}
+h1{font-size:22px;font-weight:600;margin:4px 0 4px;line-height:1.4}
+.sub{font-size:13.5px;color:var(--dim);line-height:1.7;max-width:1200px}
+.flowline{font-family:var(--mono);font-size:12px;color:var(--dim);margin-top:4px}
+.flowline .m{color:var(--blue)} .flowline .n{color:var(--red)} .flowline .o{color:var(--green)} .flowline .k{color:var(--orange)}
+.bar{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-top:8px}
+.bar .lbl{font-size:12px;color:var(--dim);min-width:56px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.chips button,#play{font-family:var(--mono);font-size:12px;line-height:20px;background:var(--panel);border:1px solid var(--border);color:var(--text2);border-radius:6px;padding:1px 9px;cursor:pointer}
+.chips button:hover,#play:hover{border-color:var(--blue)}
+.chips button.on,#play.on{background:#1f6feb;border-color:var(--blue);color:#fff}
+.chips button.fix::after,.chips button.ok::after{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;margin-left:5px;vertical-align:middle;background:var(--purple)}
+.chips button.ok::after{background:var(--green)}
+.chips .ar{color:var(--border2);font-size:11px}
+.caption{font-size:13px;line-height:1.7;margin-top:8px;min-height:22px;color:var(--text2)}
+.caption .r{font-family:var(--mono);color:var(--blue);font-weight:600;margin-right:6px}
+.caption .k{font-family:var(--mono);color:var(--dim);margin:0 4px 0 10px}
+.caption .tg{font-family:var(--mono);font-size:11px;padding:0 5px;border-radius:4px;border:1px solid #6e40c9;color:#d2a8ff;margin-right:4px}
+.caption .tg.ok{border-color:#238636;color:#7ee787}
+/* stage */
+#stage{position:relative;height:640px;border-bottom:1px solid var(--border);overflow:hidden;background:var(--canvas)}
+#viewport{position:absolute;inset:0;overflow:auto;cursor:grab;scrollbar-color:var(--border) var(--canvas)}
+#viewport.dragging{cursor:grabbing}
+#sizer{position:relative}
+#board{position:absolute;left:0;top:0;transform-origin:0 0;background-image:radial-gradient(#1b212a 1px,transparent 1.2px);background-size:24px 24px}
+.zoom{position:absolute;left:12px;bottom:12px;z-index:25;display:flex;gap:2px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:2px 6px;font-size:12px;color:var(--text2)}
+.zoom button{border:none;background:none;font-size:12px;cursor:pointer;padding:3px 7px;color:var(--text2);font-family:var(--sans);border-radius:4px}
+.zoom button:hover{background:var(--panel2)}
+.zoom #zl{min-width:42px;text-align:center;color:var(--dim);font-family:var(--mono)}
+.hint{position:absolute;right:12px;bottom:12px;z-index:25;font-size:11.5px;color:var(--dim);background:rgba(22,27,34,.92);border:1px solid var(--border);border-radius:6px;padding:3px 9px}
+/* cards */
+.card{position:absolute;background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--c);border-radius:6px;padding:7px 10px 9px;cursor:pointer;z-index:2;transition:opacity .2s,border-color .15s,box-shadow .15s}
+.card:hover{border-color:var(--border2);border-left-color:var(--c)}
+.c-head{display:flex;flex-wrap:wrap;align-items:center;gap:3px;margin-bottom:3px}
+.c-kind{font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--c);margin-right:auto}
+.c-title{font-size:14px;font-weight:600;line-height:1.45;color:var(--text)}
+.c-ess{font-size:12.3px;line-height:1.6;margin-top:3px;color:var(--text2)}
+.c-tag{font-family:var(--mono);font-size:10.8px;line-height:1.5;color:#a5d6ff;margin-top:6px;background:var(--bg);border:1px solid var(--border);padding:2px 6px;border-radius:4px;word-break:break-word;font-variant-ligatures:none}
+.c-fix{font-size:11.3px;line-height:1.5;color:#d2a8ff;margin-top:5px;padding-left:7px;border-left:2px solid #6e40c9}
+.c-fix b{font-family:var(--mono);font-weight:600;color:var(--purple);margin-right:5px}
+.c-fix s{color:var(--dim)}
+.c-fix.ok{border-left-color:#238636;color:#7ee787}
+.c-fix.ok b{color:var(--green)}
+.b{font-family:var(--mono);font-size:10px;line-height:15px;padding:0 5px;border-radius:4px;border:1px solid var(--border);color:var(--dim);background:var(--bg)}
+.b.fix{border-color:#6e40c9;color:#d2a8ff} .b.ok{border-color:#238636;color:#7ee787}
+.b.u{border-color:#1b7c83;color:#56d4dd} .b.n{border-color:#9e6a03;color:var(--yellow)}
+.k-mech{--c:var(--blue)}
+.k-neck{--c:var(--red);background:#1c1416}
+.k-birth{--c:var(--green);background:#121d17}
+.k-knob{--c:var(--orange);background:#1d1812}
+.k-note{--c:var(--yellow);background:#1e1a10}
+.k-park,.k-next{--c:var(--dim);border-style:dashed;border-left-style:solid;background:#12161c}
+.k-usr{--c:var(--cyan);background:#0f1b20}
+.k-legend{--c:var(--dim);cursor:default;background:#12161c}
+.card.dim{opacity:.18}
+.card.fut{opacity:.08}
+.card.cur{box-shadow:0 0 0 2px var(--yellow)}
+.card.sel{box-shadow:0 0 0 2px var(--blue)}
+.lg div{font-size:11.5px;line-height:1.85;color:var(--text2)}
+.lg .lg-h{font-family:var(--mono);font-size:10px;letter-spacing:.06em;color:var(--dim);margin-top:4px}
+.lg .sw{display:inline-block;width:14px;height:10px;border:1px solid var(--border2);border-left:3px solid var(--c);border-radius:2px;margin-right:6px;vertical-align:-1px}
+.lg .sw.dash{border-style:dashed;border-left-style:solid}
+.lg code{font-size:10px;padding:0 4px;margin-right:4px}
+.lg svg{vertical-align:middle;margin-right:6px}
+.lg .tip{color:var(--dim);font-size:11px;line-height:1.55;margin-top:4px}
+.usr-l{font-size:12.3px;line-height:1.6;padding:3px 4px;margin:0 -4px;border-radius:4px;cursor:pointer;color:var(--text2)}
+.usr-l:hover{background:#13262d}
+.usr-l b{font-family:var(--mono);color:var(--cyan);margin-right:4px}
+.usr-l span{display:block;font-size:11px;color:var(--dim)}
+/* frames & column headers */
+.frame{position:absolute;border:1px dashed var(--border2);border-radius:8px;z-index:0;background:rgba(22,27,34,.35)}
+.frame .ft{position:absolute;top:-10px;left:12px;background:var(--canvas);padding:0 8px;font-family:var(--mono);font-size:12px;color:var(--text2);white-space:nowrap}
+.frame .fm{position:absolute;top:14px;left:16px;font-size:11.3px;color:#d2a8ff;white-space:nowrap}
+.frame .fm b{font-family:var(--mono);color:var(--purple);margin-right:5px}
+.frame .fn{position:absolute;bottom:-9px;left:12px;right:12px;text-align:center;background:var(--canvas);font-size:11px;color:var(--dim)}
+.park{position:absolute;border:1px dashed var(--border);border-radius:8px;z-index:0}
+.park .ft{position:absolute;top:-10px;left:12px;background:var(--canvas);padding:0 8px;font-family:var(--mono);font-size:12px;color:var(--dim);white-space:nowrap}
+.colh{position:absolute;top:12px;z-index:2;white-space:nowrap;display:flex;gap:8px;align-items:flex-start}
+.colh .num{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#22293a;color:var(--dim);font-family:var(--mono);font-size:11px;margin-top:1px}
+.colh .t{font-size:14.5px;font-weight:600;color:var(--text)}
+.colh small{display:block;font-size:11.3px;color:var(--dim);font-weight:400;margin-top:1px}
+/* wires */
+#wires{position:absolute;left:0;top:0;z-index:1;overflow:visible}
+.w{fill:none;stroke-linecap:round;stroke-linejoin:round;transition:opacity .2s}
+.w.data{stroke:var(--dim);stroke-width:1.4}
+.w.expose{stroke:var(--red);stroke-width:1.5;stroke-dasharray:6 4}
+.w.birth{stroke:var(--green);stroke-width:2}
+.w.cross{stroke:var(--yellow);stroke-width:1.5;stroke-dasharray:3 4}
+.w.land{stroke:var(--orange);stroke-width:1.6;stroke-dasharray:1.5 4}
+.w.dim{opacity:.08} .w.fut{opacity:.05}
+#flow .w{stroke-width:2.6;stroke-dasharray:8 6;animation:flow 1s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-28}}
+#hits path{fill:none;stroke:transparent;stroke-width:12;pointer-events:stroke;cursor:pointer}
+.wl{position:absolute;z-index:3;transform:translate(-50%,-50%);font-size:10.8px;line-height:1.35;padding:1px 6px;border-radius:4px;background:var(--bg);border:1px solid var(--border);white-space:nowrap;cursor:pointer;transition:opacity .2s;font-variant-ligatures:none}
+.wl.wrap{white-space:normal;text-align:center}
+.wl.side{transform:translate(0,-50%)}
+.wl.vert{writing-mode:vertical-rl;text-orientation:sideways;padding:6px 1px}
+.wl.data{color:var(--dim)} .wl.expose{color:#ff7b72} .wl.birth{color:#56d364} .wl.cross{color:var(--yellow)} .wl.land{color:#ffa657}
+.wl.dim{opacity:.1} .wl.fut{opacity:.05}
+/* drawer */
+#drawer{position:absolute;top:0;right:0;bottom:0;width:min(580px,94vw);background:var(--panel);border-left:1px solid var(--border);box-shadow:-8px 0 24px rgba(0,0,0,.45);transform:translateX(104%);transition:transform .22s ease;overflow:auto;z-index:30;padding:16px 22px 60px;font-size:14px;line-height:1.75}
+#drawer.open{transform:none}
+#drawer .x{position:sticky;top:0;float:right;border:1px solid var(--border);background:var(--bg);color:var(--text2);border-radius:6px;cursor:pointer;font-size:12px;padding:2px 10px;z-index:2}
+#drawer .kind{font-family:var(--mono);font-size:11px;letter-spacing:.05em;color:var(--c,var(--dim))}
+#drawer h2{font-size:19px;font-weight:600;margin:4px 0 6px;color:var(--text)}
+#drawer .d-sec{margin-top:16px}
+#drawer h4{font-size:13.5px;font-weight:600;margin:0 0 6px;color:var(--blue);padding-bottom:4px;border-bottom:1px solid var(--border)}
+#drawer h4 .b{margin-right:6px;vertical-align:1px}
+#drawer p{margin:5px 0;color:var(--text2)}
+#drawer ul{margin:5px 0;padding-left:20px;color:var(--text2)}
+#drawer table{border-collapse:collapse;width:100%;font-size:12.8px;margin:6px 0}
+#drawer th,#drawer td{border:1px solid var(--border);padding:5px 8px;vertical-align:top;text-align:left;color:var(--text2)}
+#drawer th{background:var(--panel2);color:var(--text)}
+.rchips{display:flex;flex-wrap:wrap;gap:4px;margin:2px 0 6px}
+.code-panel{background:var(--canvas);border:1px solid var(--border);border-radius:8px;margin:8px 0;overflow:hidden}
+.code-panel .code-title{padding:6px 12px;border-bottom:1px solid var(--border);background:var(--panel2);font-size:11.5px;color:var(--dim);font-family:var(--mono)}
+.code-panel .code-title a{color:var(--dim);text-decoration:none}
+.code-panel .code-title a:hover{color:var(--blue)}
+pre.hl-code{margin:0;padding:10px 12px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.6;color:#d6d6d6;font-variant-ligatures:none;white-space:pre}
+pre.hl-code code{background:none;color:inherit;padding:0;font-size:inherit}
+.hl-code .ln{color:#484f58;display:inline-block;width:2.8em;user-select:none}
+.hl-code .k{color:#66d9ef} .hl-code .mi{color:#ae81ff} .hl-code .c{color:#75715e;font-style:italic}
+.rel a{display:block;padding:6px 9px;margin:4px 0;border-radius:6px;cursor:pointer;border:1px solid var(--border);background:var(--bg);color:var(--text);text-decoration:none}
+.rel a:hover{border-color:var(--blue)}
+.rel .ek{font-family:var(--mono);font-size:10.5px;padding:0 5px;border-radius:4px;border:1px solid currentColor;margin-right:6px}
+.rel .ek.data{color:var(--dim)} .rel .ek.expose{color:#ff7b72} .rel .ek.birth{color:#56d364} .rel .ek.cross{color:var(--yellow)} .rel .ek.land{color:#ffa657}
+.rel .why{display:block;font-size:12.5px;color:var(--dim);margin-top:2px}
+.aside{margin:10px 0;padding:10px 14px;border-radius:6px;border-left:4px solid var(--yellow);background:#241d10;font-size:13.5px;color:var(--text)}
+.aside b{color:var(--yellow)}
+/* linear part */
+main{max-width:1240px;margin:0 auto;padding:30px 40px 60px}
+main h2{font-size:21px;font-weight:600;margin:34px 0 8px;padding-top:24px;border-top:1px dashed var(--border)}
+main h2:first-child{border-top:none;padding-top:0;margin-top:6px}
+main .lead{color:var(--dim);font-size:14px;margin:4px 0 10px;line-height:1.7}
+main table{border-collapse:collapse;width:100%;font-size:13.5px;margin:8px 0}
+main th,main td{border:1px solid var(--border);padding:7px 10px;vertical-align:top;text-align:left;line-height:1.6;color:var(--text2)}
+main th{background:var(--panel2);color:var(--text)}
+.formula{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:10px}
+.formula div{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 14px;font-size:13.5px;line-height:1.75;color:var(--text2)}
+.formula b{color:var(--text)}
+details{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:8px 14px;margin:8px 0;font-size:14px;line-height:1.75;color:var(--text2)}
+summary{cursor:pointer;font-weight:600;color:var(--text)}
+footer{text-align:center;color:var(--dim);font-size:13px;padding:28px 20px 40px;border-top:1px solid var(--border);line-height:1.7}
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="crumb"><a href="index.html">llama2.c 学习笔记</a> / 专题 · AI Infra 视角</div>
+  <h1>LLM 推理全景图：从 llama2.c 到推理引擎</h1>
+  <div class="sub">机制 → 瓶颈 → 优化 → llama.cpp 参数。覆盖与 Gemini 的 R1–R12 对话；代码行号对应 <a href="https://github.com/karpathy/llama2.c/blob/350e04fe35433e6d2941dce5a1f53308f87058eb/run.c" target="_blank" rel="noopener">karpathy/llama2.c@350e04f</a> 的 <code>run.c</code>（点代码标题可跳到 GitHub 对应行）；<code>NOTE</code> 为对照源码与实测的补充，<code>PARKED</code> 为提到但未展开的话题。</div>
+  <div class="flowline"><span class="m">MECHANISM</span> ─exposes→ <span class="n">BOTTLENECK</span> ─motivates→ <span class="o">OPTIMIZATION</span> ─maps to→ <span class="k">LLAMA.CPP</span>　·　箭头标签 = 触发下一步的约束条件</div>
+  <div class="bar"><span class="lbl">对话轮次</span><div class="chips" id="tl"></div><button id="play">▶ 回放</button></div>
+  <div class="bar"><span class="lbl">高亮</span><div class="chips" id="flt"></div></div>
+  <div class="caption" id="cap"></div>
+</header>
+
+<section id="stage">
+  <div id="viewport"><div id="sizer"><div id="board">
+    <svg id="wires" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="m-data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8b949e"/></marker>
+        <marker id="m-expose" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f85149"/></marker>
+        <marker id="m-birth" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#3fb950"/></marker>
+        <marker id="m-cross" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#e3b341"/></marker>
+        <marker id="m-land" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#f0883e"/></marker>
+      </defs>
+      <g id="vis"></g>
+      <g id="flow"></g>
+      <g id="hits"></g>
+    </svg>
+  </div></div></div>
+  <div class="zoom"><button id="zo" title="缩小">－</button><span id="zl">100%</span><button id="zi" title="放大">＋</button><button id="fw">适配宽度</button><button id="fa">全图</button></div>
+  <div class="hint">点卡片：代码与说明 · 点箭头：动因 · Ctrl+滚轮缩放 · 拖拽平移 · Esc 复位</div>
+  <aside id="drawer"></aside>
+</section>
+
+<main>
+  <h2>Shape 对照表：一层里每块内存的形状，以及它随什么变化</h2>
+  <p class="lead">权重形状只由模型决定；激活随“本步处理几行”（S / C / 1）变化；KV cache 随上下文与并发变化。数学记法 X·W 中 W 写作 [in, out]；llama2.c / PyTorch 实际按 [out][in] 行主序存储（run.c L218 注释 <code>W (d,n)</code>）。</p>
+  <table>
+    <tr><th>对象</th><th>角色</th><th>stories15M（本机可跑）</th><th>Llama-2 7B（MHA）</th><th>Llama-3 8B（GQA）</th><th>随什么变化</th></tr>
+    <tr><td>dim / n_heads / head_size</td><td>结构</td><td>288 / 6 / 48</td><td>4096 / 32 / 128</td><td>4096 / 32 / 128</td><td>模型</td></tr>
+    <tr><td>n_kv_heads / kv_mul / kv_dim</td><td>结构</td><td>6 / 1 / 288</td><td>32 / 1 / 4096</td><td>8 / 4 / 1024</td><td>模型</td></tr>
+    <tr><td>n_layers · hidden_dim</td><td>结构</td><td>6 · 768</td><td>32 · 11008</td><td>32 · 14336</td><td>模型</td></tr>
+    <tr><td>X（一层的输入）</td><td>激活</td><td>[S, 288]</td><td>[S, 4096]</td><td>[S, 4096]</td><td>本步行数</td></tr>
+    <tr><td>Wq</td><td>权重</td><td>[288, 288]</td><td>[4096, 4096]</td><td>[4096, 4096]</td><td>模型</td></tr>
+    <tr><td>Wk, Wv</td><td>权重</td><td>[288, 288]</td><td>[4096, 4096]</td><td><b>[4096, 1024]</b></td><td>模型</td></tr>
+    <tr><td>融合 Wqkv</td><td>权重</td><td>[288, 864]</td><td>[4096, 12288]（三等分）</td><td>[4096, 6144]（4096 | 1024 | 1024）</td><td>模型</td></tr>
+    <tr><td>Q</td><td>激活（用完即丢）</td><td>[S, 288]</td><td>[S, 4096]</td><td>[S, 4096]</td><td>本步行数</td></tr>
+    <tr><td>K, V</td><td>写入 KV cache</td><td>[S, 288]</td><td>[S, 4096]</td><td>[S, 1024]</td><td>本步行数</td></tr>
+    <tr><td>每头分数矩阵</td><td>激活</td><td colspan="3">整段 prefill [S, S]（下三角）· chunk [C, P+C] · decode [1, pos+1]</td><td>本步行数 × 已有长度</td></tr>
+    <tr><td>llama2.c 的 att 缓冲</td><td>激活</td><td>[6, 256]</td><td>[32, seq_len]</td><td>[32, seq_len]</td><td>seq_len</td></tr>
+    <tr><td>KV cache（K+V，全部层）</td><td>缓存</td><td>3.375 MiB（fp32，seq_len 256）</td><td>2 GiB（f16，n_ctx 4096）</td><td>1 GiB（f16，n_ctx 8192）</td><td>上下文 × 并发</td></tr>
+    <tr><td>每 token KV cache 增量</td><td>缓存</td><td>13.5 KiB</td><td>512 KiB</td><td>128 KiB</td><td>模型 & dtype</td></tr>
+    <tr><td>权重总字节</td><td>权重</td><td>≈ 58 MiB（fp32）</td><td>≈ 13.5 GB（f16）</td><td>≈ 16 GB（f16）</td><td>模型 & dtype</td></tr>
+  </table>
+
+  <h2>纠偏点：对话中被修正的理解</h2>
+  <table>
+    <tr><th>轮次</th><th>修正前</th><th>修正后</th><th>图中位置</th></tr>
+    <tr><td>R2</td><td>先 embedding 查表，再分批</td><td>先组 [B,S] int32 的 batch 上卡，再在 GPU 上统一查表</td><td>组 batch → H2D</td></tr>
+    <tr><td>R3</td><td>像进程池那样按 GPU 核数/容量切分 prefill</td><td>GPU 内并行由硬件 warp 调度负责；切块是为了调度公平与激活峰值；容量规划 = 权重静态占用 + 剩余做 KV 池</td><td>瓶颈 #4 · Chunked Prefill · PagedAttention</td></tr>
+    <tr><td>R7</td><td>Wq / Wk / Wv 是下三角矩阵</td><td>满秩线性变换；下三角（causal mask）在 Q·Kᵀ 的 [S,S] 上</td><td>QKV 投影 · Prefill</td></tr>
+    <tr><td>R7</td><td>decode “反复读权重” → 用 mmap 解决</td><td>mmap 负责磁盘 → 内存（一次）；反复读的是内存 → 计算核心（每 token 一次）</td><td>权重 mmap · 瓶颈 #1</td></tr>
+    <tr><td>R8</td><td>n_layers 是 batch；一层权重对应一次 SRAM 装载</td><td>n_layers 是深度（串行的 Block 数）；权重按 tile 流式读取，层与 SRAM 不对应</td><td>Block 框 · KV cache · 瓶颈 #1</td></tr>
+    <tr><td>R10</td><td>Wk 的 4096 是 max seq_len</td><td>是特征维 dim；权重大小与对话长度无关</td><td>QKV 投影</td></tr>
+    <tr><td>R11b</td><td>GQA 只缩小 KV cache，权重仍是 [4096, 4096]</td><td>Wk / Wv 本身就是 [4096, 1024]，K 天生 1024 维</td><td>GQA</td></tr>
+    <tr><td>R12</td><td>（确认）KV cache 按 max_seq_len 预留</td><td>正确；GPU 上分配即占用，CPU 上 calloc 按写入才占用物理内存（N7）</td><td>KV cache · -c</td></tr>
+  </table>
+
+  <h2>NOTE：对照本地 run.c 与实测的补充</h2>
+  <p class="lead">不改变对话主线，只把几处说法收紧到代码和数字能支撑的程度。</p>
+  <table>
+    <tr><th>#</th><th>原说法 / 缺口</th><th>更准确的说法</th><th>依据</th></tr>
+    <tr><td>N1</td><td>R6：历史 K/V 不变，“因为 Wk/Wv 只读”</td><td>还需要 causal 性质：token t 的各层隐状态只依赖 0..t。双向注意力（BERT）不能这样缓存</td><td>归纳论证；run.c L290 循环上界 <code>t &lt;= pos</code></td></tr>
+    <tr><td>N2</td><td>R11a：Chunked Prefill 把临时矩阵“限制在 [512, 512]”</td><td>第 k 块的 Q 要看前面所有块：每头分数矩阵是 [C, P+C]；切块依赖 KV cache</td><td>与 decode 的 [1, pos+1] 同构</td></tr>
+    <tr><td>N3</td><td>R3：Chunked Prefill 用来防 O(S²) 显存</td><td>O(S²) 的分数矩阵由 FlashAttention 解决（不写回 HBM）；切块主要解决调度公平与线性增长的激活</td><td>FlashAttention：tiling + online softmax</td></tr>
+    <tr><td>N4</td><td>R8：batch 越大越划算</td><td>只对权重成立；KV 每个序列私有，不能分摊。Llama-3 8B f16 @8K：每序列每步读 1 GiB KV，B≈15 时与 16 GB 权重持平</td><td>2·32·8192·1024·2 B = 1 GiB</td></tr>
+    <tr><td>N5</td><td>R9/R11a：-ngl 不满 → 每层“PCIe 来回拷贝”</td><td>decode 时 CPU 层就在 CPU 上算，慢在 DDR 带宽；层边界只传激活</td><td>4 GB 模型一半在 CPU：≈ 35 ms/token vs 全部在 GPU ≈ 4 ms</td></tr>
+    <tr><td>N6</td><td>R10 的 [1024, 4096] vs R11b 的 [4096, 1024]</td><td>同一块内存两种记法：数学 X·W 写 [in, out]；llama2.c 存 [out][in]。每层步长都是 dim·kv_dim</td><td>run.c L218、L37、L122</td></tr>
+    <tr><td>N7</td><td>R12：KV cache “启动即占满”</td><td>GPU（cudaMalloc）如此；CPU 上 calloc 只预留地址，物理页按写入分配，RSS 随 pos 增长</td><td>本机实测（glibc 2.39）：calloc 1 GiB 后 RssAnon +4 kB；写 pos 0..511 后 ≈ 256 MiB</td></tr>
+    <tr><td>N8</td><td>R9 示意代码把 attention 结果写进 <code>s-&gt;xb2</code></td><td>实际写回 <code>s-&gt;xb</code>，再 <code>matmul(s-&gt;xb2, s-&gt;xb, wo)</code></td><td>run.c L307、L322</td></tr>
+    <tr><td>N9</td><td>注释 <code>key_cache; // (layer, seq_len, dim)</code></td><td>实际分配用 kv_dim；MHA 时相等，GQA 时不等</td><td>run.c L63–64 vs L86–87</td></tr>
+    <tr><td>N10</td><td>llama2.c 的 prompt 阶段</td><td>每个 prompt token 都计算了 wcls logits 然后丢弃；生产引擎只算最后一个位置</td><td>run.c L750–755、L360</td></tr>
+  </table>
+
+  <h2>估算公式</h2>
+  <div class="formula">
+    <div><b>KV cache 大小</b><br><code>2 × n_layers × n_ctx × kv_dim × sizeof(dtype) × 并发数</code><br>Llama-3 8B f16，n_ctx 8192：每序列 1 GiB</div>
+    <div><b>每 token KV cache 增量</b><br><code>2 × n_layers × kv_dim × sizeof(dtype)</code><br>Llama-2 7B：512 KiB；Llama-3 8B：128 KiB</div>
+    <div><b>decode 单步读取字节</b><br><code>权重字节 + Σ 2 × n_layers × (pos_i+1) × kv_dim × sizeof(dtype)</code></div>
+    <div><b>decode 速度上限（B=1）</b><br><code>tok/s ≲ 内存带宽 ÷ 单步字节</code><br>13.5 GB ÷ 2.0 TB/s ≈ 6.7 ms ⇒ ≲ 150 tok/s</div>
+    <div><b>算术强度（权重乘法，f16）</b><br><code>≈ 本步行数（S / C / B）FLOP/Byte</code><br>拐点：A100 ≈ 156，H100 ≈ 295</div>
+    <div><b>KV 与权重读取持平的并发 B*</b><br><code>B* ≈ 权重字节 ÷ 每序列 KV 字节</code><br>Llama-3 8B @8K ≈ 15；Llama-2 7B @4K ≈ 6</div>
+    <div><b>-ngl 未放满时</b><br><code>t/token ≈ W_gpu / BW_vram + W_cpu / BW_ddr</code><br>4 GB 模型、一半在 CPU：≈ 35 ms vs 全部在 GPU ≈ 4 ms</div>
+  </div>
+
+  <h2>自测</h2>
+  <details><summary>1. 为什么 Q 不进 KV cache，而 K / V 要进？</summary>历史 token 之后不会再作为 query 发起计算；而之后每个新 token 的 q 都要与所有历史 k 点积，并加权所有历史 v。</details>
+  <details><summary>2. 只有“权重只读”，能否保证 KV cache 正确？还缺什么？</summary>不能，还需要 causal 性质：token t 的各层隐状态只依赖 token 0..t（见“不变量”卡片）。双向注意力不满足。</details>
+  <details><summary>3. Llama-3 8B、f16、-c 8192：KV cache 多大？每个 token 增加多少？</summary>2·32·8192·1024·2 B = 1 GiB；每 token 2·32·1024·2 B = 128 KiB。</details>
+  <details><summary>4. chunk 大小 C = 512，前面已处理 P = 4096：这一块每头的分数矩阵形状？</summary>[512, 4608]，即 [C, P+C]。前 4096 列来自 KV cache。</details>
+  <details><summary>5. Llama-3 8B、batch 32、上下文 8K 的 decode：一步里权重字节和 KV 字节哪个大？</summary>KV：32 × 1 GiB ≈ 34 GB，权重 ≈ 16 GB。大 batch 长上下文时瓶颈在 KV cache，所以 GQA / KV 量化 / PagedAttention 很关键。</details>
+  <details><summary>6. -ngl 少放 4 层，decode 为什么明显变慢？跨 PCIe 的主要是什么？</summary>留在 CPU 的层受 DDR 带宽限制（几十 GB/s，VRAM 是上千 GB/s）；decode 时跨 PCIe 的主要是层边界上 dim 长的激活。</details>
+</main>
+<footer><a href="index.html">← 返回 llama2.c 学习笔记</a><br>来源：与 Gemini 的 12 轮对话（编号中有两个 “11 round”，此处记为 R11a 手绘全景 / R11b GQA 权重形状）· <code>run.c</code> 行号对应 karpathy/llama2.c@350e04f · <code>STUDY_NOTES.md</code> · N7 为本机 WSL（glibc 2.39）上的 calloc 实测</footer>
+
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+const KW = /\b(for|if|else|while|return|void|int|float|char|unsigned|long|size_t)\b/g;
+const RUNC_URL = 'https://github.com/karpathy/llama2.c/blob/350e04fe35433e6d2941dce5a1f53308f87058eb/run.c';
+function hl(line){
+  const i = line.indexOf('//');
+  const c = i >= 0 ? line.slice(0, i) : line, m = i >= 0 ? line.slice(i) : '';
+  const h = esc(c).replace(KW, '<span class="k">$1</span>').replace(/(^|[^\w.])(\d+(?:\.\d+)?f?)(?!\w)/g, '$1<span class="mi">$2</span>');
+  return h + (m ? `<span class="c">${esc(m)}</span>` : '');
+}
+function code(start, src){
+  const lines = src.replace(/^\n+/, '').replace(/\s+$/, '').split('\n');
+  const end = start + lines.length - 1;
+  const title = start
+    ? `<a href="${RUNC_URL}#L${start}${end > start ? '-L' + end : ''}" target="_blank" rel="noopener">run.c · L${start}${end > start ? '–' + end : ''}</a>`
+    : '示意代码（非 run.c 原文）';
+  return `<div class="code-panel"><div class="code-title">${title}</div><pre class="hl-code"><code>`
+    + lines.map((l, i) => `<span class="ln">${start ? start + i : ''}</span>${hl(l)}`).join('\n') + '</code></pre></div>';
+}
+const S = (h, b) => `<div class="d-sec"><h4>${h}</h4>${b}</div>`;
+const T = rows => '<table>' + rows.map((r, i) => '<tr>' + r.map(c => i === 0 ? `<th>${c}</th>` : `<td>${c}</td>`).join('') + '</tr>').join('') + '</table>';
+const UL = items => '<ul>' + items.map(x => `<li>${x}</li>`).join('') + '</ul>';
+const NB = '<span class="b n">NOTE</span>';
+const FX = r => `<span class="b fix">${r}</span>`;
+
+const ROUNDS = ['R1','R2','R3','R4','R5','R6','R7','R8','R9','R10','R11a','R11b','R12','NOTE'];
+const TURN_R = {R2:'fix', R3:'fix', R7:'fix', R8:'fix', R10:'fix', R11b:'fix', R12:'ok'};
+const RINFO = {
+  R1:  ['Prefill 和 Decode 是什么？', '两阶段：并行处理 prompt（compute-bound，TTFT）vs 逐 token 生成（memory-bound，TPOT）；列出 FlashAttention / Chunked Prefill / PagedAttention / KV 量化 / 投机解码 / PD 分离。', '从 tokenizer 开始逐步拆解（R2）'],
+  R2:  ['prompt 先过 tokenizer，再分批？', '先组 [B,S] int32 再上卡；embedding 是按行 memcpy，得到 [B,S,D]。', 'GPU 是否需要按容量分配？（R3）'],
+  R3:  ['能否像“异步 IO + 进程池”那样按 GPU 容量/核数分配？', 'GPU 内部并行由硬件 warp 调度负责；Chunked Prefill 解决调度公平（队头阻塞）与激活峰值；权重静态占用，剩余显存做 KV 池。', '联系到 Copilot 的等待现象（R4）'],
+  R4:  ['Copilot 先长时间等待、再整段输出，是长上下文阻塞吗？', '等待 ≈ TTFT（prefill 排队 + 计算）；整段输出 ≈ 攒批/投机 + 网关缓冲、TCP 队头阻塞 + UI 节流。', '回看 CPU 侧：tokenizer 是否是瓶颈（R5）'],
+  R5:  ['tokenizer 是 CPU-bound，优化空间不大？', '不放到 GPU，而是用流水线把它重叠进 GPU 计算时间；PD 分离暂不展开。', '回到主线：QKV 与 KV cache（R6）'],
+  R6:  ['QKV / KV cache 一直没彻底理解。', 'Q/K/V = 三块 [S,D] buffer；历史 K/V 不变 → 按 pos 追加进 KV cache；Q 用完即丢；prefill 写 0..S−1 行，decode 追加第 pos 行。', '形状细节与 mmap（R7）'],
+  R7:  ['W 真是 [4096,4096]？prefill 是 3 个 [3,4096]？mmap？', 'W 是满秩方阵，下三角在 Q·Kᵀ；可融合为 Wqkv [4096,12288]；“反复读”指 HBM→SRAM，不是磁盘；多头 = q + h·128；引入 GQA。', 'n_layers 与 SRAM 的关系（R8）'],
+  R8:  ['n_layers 是 batch 吗？SRAM 为什么放不下？', 'n_layers 是深度；SRAM 只有几十 MB，每个 token 都要把 n_layers 层权重读一遍 → memory-bound → 用 batching 分摊。', '需要“讲解 + 代码”（R9）'],
+  R9:  ['需要讲解 + 代码，用于回看自己的 llama.cpp 项目。', 'attention_step：指针直接写 KV cache、t ≤ pos 双循环、GQA 的 h/kv_mul；llama.cpp 瓶颈定位（-ngl、长对话、-ctk/-ctv、prompt eval vs eval）。', 'matmul 那一行没理解（R10）'],
+  R10: ['matmul(s->q, s->xb, w->wq + l*dim*dim, dim, dim) 没理解。', '五个参数逐个拆；W(d,n)@x(n)→xout(d)；4096 是特征维 dim，不是 seq_len；权重大小与对话长度无关。', '需要一张整体图（R11a）'],
+  R11a:['（手绘）各轮之间有关联，想要整体图。', '四条瓶颈链：权重搬运 / KV 增长 / 连续预留 / 长 prefill；llama.cpp 的三个排查问题。', '发现 [4096,1024] 前后不一致（R11b）'],
+  R11b:['GQA 的 [4096,1024] 是权重形状还是 KV cache 形状？', '是权重本身：Wk/Wv 训练时就是 [4096,1024] → K 天生 1024 维 → KV cache 每行 1024；融合矩阵 [4096,6144] 不再三等分。', 'KV cache 按什么预留？（R12）'],
+  R12: ['KV cache 按 max_seq_len 预留？', '是：启动时按 -c / n_ctx 一次分配。Llama-3 8B f16：-c 8192 ≈ 1 GiB，-c 128K ≈ 16 GiB，会挤占权重显存。', '本图；下一步：FFN，或回到你的 llama.cpp 项目'],
+  NOTE:['Copilot 对照本地 run.c 与实测的补充', 'causal ⇒ 可缓存的不变量；统一视角（S / C / 1 行）；chunk 分数 [C, P+C]；FlashAttention 解决 [S,S]；batching 不能分摊 KV；-ngl 慢在 DDR；calloc 预留 ≠ 占用（实测）；roofline 估算。', '页面底部：Shape 对照 · 纠偏点 · NOTE · 估算 · 自测'],
+};
+const FILTERS = [['all','全部'],['c0','#0 分词'],['c1','#1 权重搬运'],['c2','#2 KV 增长'],['c3','#3 预留碎片'],['c4','#4 长 prompt'],['turn','纠偏点'],['note','NOTE'],['usr','你的结论']];
+
+const LEGEND = `<div class="lg">
+<div class="lg-h">NODES</div>
+<div><i class="sw" style="--c:#58a6ff"></i><code>MECHANISM</code>代码里实际发生的事</div>
+<div><i class="sw" style="--c:#f85149"></i><code>BOTTLENECK</code>规模上来后的约束</div>
+<div><i class="sw" style="--c:#3fb950"></i><code>OPTIMIZATION</code>对应的工程方案</div>
+<div><i class="sw" style="--c:#f0883e"></i><code>LLAMA.CPP</code>参数与日志</div>
+<div><i class="sw" style="--c:#e3b341"></i><code>NOTE</code>对照源码/实测的补充</div>
+<div><i class="sw dash" style="--c:#8b949e"></i><code>PARKED</code><code>NEXT</code>未展开</div>
+<div class="lg-h">EDGES</div>
+<div><svg width="36" height="10"><line x1="2" y1="5" x2="34" y2="5" class="w data"/></svg><code>data</code>数据流</div>
+<div><svg width="36" height="10"><line x1="2" y1="5" x2="34" y2="5" class="w expose"/></svg><code>exposes</code>暴露瓶颈</div>
+<div><svg width="36" height="10"><line x1="2" y1="5" x2="34" y2="5" class="w birth"/></svg><code>motivates</code>引出优化</div>
+<div><svg width="36" height="10"><line x1="2" y1="5" x2="34" y2="5" class="w cross"/></svg><code>relates</code>关联</div>
+<div><svg width="36" height="10"><line x1="2" y1="5" x2="34" y2="5" class="w land"/></svg><code>maps to</code>对应参数</div>
+<div class="lg-h">MARKS</div>
+<div><span class="b fix">R10</span> 纠偏点　<span class="b ok">R12</span> 确认　<span class="b u">T1</span> 你的结论</div>
+<div class="tip">每张卡片都可点开：说明、代码锚点、不变量、上下游关系。</div>
+</div>`;
+
+const USR = `<div class="usr-l" data-hl="E1,K2,C5,C2,RF"><b>T1</b>权重要全部放到 GPU；-ngl 没设满 → 延迟大幅上升<span>→ 瓶颈 #1 · -ngl</span></div>
+<div class="usr-l" data-hl="E2,I2a,I2b,K4,C6,B5"><b>T2</b>pos 增长 → KV cache 增长 → f16 / q8_0 / q4_0<span>→ 瓶颈 #2 · KV 量化 · -ctk/-ctv</span></div>
+<div class="usr-l" data-hl="E4,I4a,I4b,K1,C1,C3"><b>T3</b>prompt 长度与 KV 增长 → Q·Kᵀ 会不会撑爆显存<span>→ 瓶颈 #4 · FlashAttention · -ub/-fa</span></div>`;
+
+// ─── nodes ──────────────────────────────────────────────────────────────
+const N = [
+// 01 host / CPU
+{id:'A1', k:'mech', r:['R2','R5'], ch:['c0'],
+ t:'Tokenizer · encode()',
+ e:'字符串 → int token id。BPE = 查表 + 贪心合并：分支多、随机访存，留在 CPU。',
+ tag:'char* prompt → int prompt_tokens[n]',
+ d: S('说明', '<p>BPE 编码 = 在词表里查找 + 反复合并得分最高的相邻 pair。主要是<b>条件分支</b>和<b>随机访存</b>，与模型权重无关：这是字符串算法，不是矩阵运算。</p>')
+  + S('代码', code(736, `encode(tokenizer, prompt, 1, 0, prompt_tokens, &num_prompt_tokens);`) + '<p>定义在 L452：<code>void encode(Tokenizer* t, char *text, int8_t bos, int8_t eos, int *tokens, int *n_tokens)</code></p>')
+  + S('为什么不放到 GPU（R5）', UL(['SIMT 怕分支发散，BPE 每一步都是 if/else + 查表。','把字符串传到 GPU 再传回来的开销，比 CPU 直接算完还大。','工业实现：Rust/C++ + SIMD + Trie，专注优化 CPU 路径（HF tokenizers、tiktoken）。']))
+  + S('在 llama2.c 中', '<p>每次运行只分词一次，耗时可忽略。在高 QPS / 超长文本的服务里，它会成为 GPU 的上游，于是需要下面的“分词与 GPU 计算重叠”。</p>')},
+{id:'A1b', k:'birth', r:['R5'], ch:['c0'],
+ t:'分词与 GPU 计算重叠',
+ e:'GPU 执行第 N 步时，CPU 为第 N+1 批分词：只要分词耗时小于一步 GPU 迭代，延迟就被完全覆盖。',
+ tag:'vLLM V1：API Server 进程 ⟂ EngineCore 进程',
+ d: S('说明', '<p>标准软件流水线：GPU 执行第 N 步时，CPU 的进程/线程池已在为第 N+1 批分词。只要 <code>t_tokenize(N+1) ≤ t_gpu_step(N)</code>，分词延迟就完全被 GPU 计算时间覆盖。</p>')
+  + S('与 R3 的类比', '<p>“异步 IO 协程 + 计算进程池”在 <b>CPU 侧</b>成立：分词、反分词、网络 IO 都可以这样安排。<b>GPU 内部</b>的并行由硬件 warp 调度负责，不需要按 SM 数开“进程池”（R3 的纠偏）。</p>')
+  + S('工程实例', '<p>vLLM V1：API Server 进程（HTTP、分词/反分词）与 EngineCore 进程（调度 + GPU 前向）分离，进程间只传 token id。</p>')},
+{id:'A2', k:'mech', r:['R2'],
+ t:'组 batch → H2D 上卡',
+ e:'先把多个请求拼成 [B,S] 的 int32，再一次性经 PCIe 拷到 GPU：传的只是整数，几 KB。',
+ tag:'continuous batching：展平成 [ΣSᵢ] + 每序列偏移，无 padding',
+ fix:[['R2','先查表再分批','先组 batch，再统一查表']],
+ d: S('说明', '<p>H2D 只传整数：B×S 个 int32，几 KB。浮点张量 [B,S,D] 在 GPU 上通过 gather 生成。顺序是先组 batch，再统一查表。</p>')
+  + S('两种组包方式', T([['方式','形状','代价'],['padding','[B, S_max]','短序列补 PAD，浪费计算'],['展平（continuous batching）','[ΣS<sub>i</sub>] + 每序列起止偏移','无浪费；attention 按偏移各自计算']]))
+  + S('在 llama2.c 中', '<p>B = 1，且每次只处理 1 个 token（见“统一视角”），所以没有这一步。</p>')},
+{id:'A3', k:'mech', r:['R2'],
+ t:'Embedding = 按行 memcpy',
+ e:'table + token·dim 就是第 token 行的首地址；memcpy dim 个 float 到 x。没有乘法。',
+ tag:'[vocab, dim] ─gather→ x[dim]（批量：[B,S,D]）',
+ d: S('说明', '<p>Gather：<code>table + token·dim</code> 就是第 token 行的首地址。纯指针偏移 + memcpy，没有乘法 —— 与 STUDY_NOTES §3.1 的 stride 公式同源。</p>')
+  + S('代码', code(244, `// copy the token embedding into x
+float* content_row = w->token_embedding_table + token * dim;
+memcpy(x, content_row, dim*sizeof(*x));`))
+  + S('表示', T([['对象','形状'],['token_embedding_table','[vocab, dim]：stories15M [32000, 288]；Llama-2 7B [32000, 4096]'],['x（残差流）','[dim]；llama2.c 只有 1 份，逐层被改写'],['批量实现','[B, S, D]']]))
+  + S('不变量', '<p>x 的长度始终是 dim，与 pos、与对话长度无关。</p>')},
+{id:'A4', k:'mech', r:['R9'],
+ t:'generate() · pos 游标驱动',
+ e:'每轮调用 forward(token, pos)：prompt 未处理完时强制 next = prompt[pos+1]，之后才 sample。prefill 与 decode 共用同一个 forward。',
+ tag:'llama2.c 的 prefill = 每次 1 行的 decode',
+ d: S('说明', '<p><code>pos</code> 是唯一的游标：<code>forward(token, pos)</code> 返回时，所有层 KV cache 的第 pos 行都已写好。prompt 未处理完时强制 <code>next = prompt_tokens[pos + 1]</code>，之后才调用 <code>sample()</code>。</p>')
+  + S('代码', code(747, `while (pos < steps) {
+
+    // forward the transformer to get logits for the next token
+    float* logits = forward(transformer, token, pos);
+
+    // advance the state machine
+    if (pos < num_prompt_tokens - 1) {
+        // if we are still processing the input prompt, force the next prompt token
+        next = prompt_tokens[pos + 1];
+    } else {
+        // otherwise sample the next token from the logits
+        next = sample(sampler, logits);
+    }
+    pos++;`))
+  + S('结论', UL(['llama2.c 的 prefill = <b>每次 1 行</b>的 decode（chunk size = 1）。STUDY_NOTES §5.3 已记录：run.c 没有 batched prefill。', NB + ' prompt 阶段每个位置都计算了 <code>wcls</code> logits（dim × vocab 的 matmul，L360）然后丢弃；生产引擎只为 prompt 最后一个位置计算 logits。','终止条件：<code>if (next == 1) { break; }</code>（L763，BOS 作分隔符）；<code>steps</code> 被 <code>seq_len</code> 限制（L947）。']))},
+{id:'LEG', k:'legend', gap:14, t:'图例', html: LEGEND},
+
+// 02 Transformer Block × n_layers
+{id:'B1', k:'mech', r:['R6','R7','R10','R11b'], ch:['c2'],
+ t:'QKV 投影 · 3 次 matmul',
+ e:'同一个 xb 分别乘本层 Wq / Wk / Wv。每个 token 独立做线性变换，token 之间此时还没有交互。',
+ tag:'MHA: X[S,4096]·W[4096,4096] ×3 ｜ 融合 Wqkv [4096,12288]',
+ fix:[['R7','W 是下三角矩阵','满秩矩阵；下三角在 Q·Kᵀ'],['R10','4096 = max seq_len','4096 是特征维 dim'],['R11b','GQA 只缩小 KV cache','Wk/Wv 本身就是 [4096,1024]']],
+ d: S('说明', '<p>同一个 <code>xb</code>（rmsnorm 后的 x）分别乘本层的 Wq / Wk / Wv：每个 token <b>独立</b>做一次线性变换，token 之间此时还没有交互 —— 交互只发生在后面的 Q·Kᵀ。</p>')
+  + S('代码', code(217, `void matmul(float* xout, float* x, float* w, int n, int d) {
+    // W (d,n) @ x (n,) -> xout (d,)
+    // by far the most amount of time is spent inside this little function
+    int i;
+    #pragma omp parallel for private(i)
+    for (i = 0; i < d; i++) {
+        float val = 0.0f;
+        for (int j = 0; j < n; j++) {
+            val += w[i * n + j] * x[j];
+        }
+        xout[i] = val;
+    }
+}`) + code(259, `// qkv matmuls for this position
+matmul(s->q, s->xb, w->wq + l*dim*dim, dim, dim);
+matmul(s->k, s->xb, w->wk + l*dim*kv_dim, dim, kv_dim);
+matmul(s->v, s->xb, w->wv + l*dim*kv_dim, dim, kv_dim);`))
+  + S('逐参数拆解（R10）', T([['形参','实参','含义'],['xout','s-&gt;k','输出地址 = KV cache 第 l 层第 pos 行（见下一张卡片）'],['x','s-&gt;xb','当前 token 归一化后的输入，长度 dim'],['w','w-&gt;wk + l·dim·kv_dim','跳过前 l 层，指向第 l 层的 Wk（每层 dim·kv_dim 个 float）'],['n','dim = 4096','输入长度 = 内层循环次数'],['d','kv_dim = 1024（GQA）/ 4096（MHA）','输出长度 = 外层循环次数']]))
+  + S(NB + '同一块内存，两种记法', '<p>数学写 <code>X·W</code> 时 W 是 [in, out] = [4096, 1024]；llama2.c / PyTorch 实际按 <b>[out][in] = [1024][4096]</b> 行主序存储（L218 注释 <code>W (d,n)</code>；<code>nn.Linear.weight</code> 形状 (out, in)），所以内层 <code>w[i*n + j]</code> 连续读一行 4096 个权重。两种记法下每层步长都是 <code>dim·kv_dim</code>。头部注释 L37 <code>wk: (layer, dim, n_kv_heads * head_size)</code> 用的是 [in, out] 读法（STUDY_NOTES §3.3）。</p>')
+  + S('MHA vs GQA', T([['','Llama-2 7B（MHA）','Llama-3 8B（GQA）'],['Wq','[4096, 4096]','[4096, 4096]'],['Wk, Wv','[4096, 4096]','<b>[4096, 1024]</b>'],['融合 Wqkv','[4096, 12288]，三等分','[4096, 6144]，按 4096 / 1024 / 1024 切分'],['prefill 输出（S 行）','Q、K、V 各 [S, 4096]','Q [S, 4096]；K、V [S, 1024]']]))
+  + S('不变量', '<p>权重字节数 = f(模型结构)，与 seq_len、pos、batch 都无关。</p>')},
+{id:'B3', k:'mech', r:['R6','R9'], ch:['c2','c3'],
+ t:'K/V 直接写入 KV cache 槽位',
+ e:'先让 s->k 指向 key_cache[l][pos]，matmul 的输出直接写进槽位：零拷贝追加。Q 不进 KV cache，用完即丢。',
+ tag:'s->k = key_cache + l·seq_len·kv_dim + pos·kv_dim',
+ d: S('说明', '<p>KV cache = 扁平化的三维数组 <code>cache[n_layers][seq_len][kv_dim]</code>：(l, pos) → 偏移 <code>l·seq_len·kv_dim + pos·kv_dim</code>。先让 <code>s->k</code> 指向这个槽位，matmul 的 <code>xout</code> 就直接写进 KV cache —— 零拷贝追加。</p>')
+  + S('代码', code(254, `// key and value point to the kv cache
+int loff = l * p->seq_len * kv_dim; // kv cache layer offset for convenience
+s->k = s->key_cache + loff + pos * kv_dim;
+s->v = s->value_cache + loff + pos * kv_dim;`))
+  + S('不变量', UL(['只追加、不覆写：第 pos 行只在 <code>forward(·, pos)</code> 里写一次（每层各一次）。','Q 不进 KV cache：历史 token 之后不会再作为 query，q 只服务当前位置（R6）。']))
+  + S(NB + '注释与实际分配不一致', '<p>L63–64 注释写 <code>key_cache; // (layer, seq_len, dim)</code>，实际分配 L86–87 用的是 <code>kv_dim</code>。MHA 时 dim == kv_dim 看不出差别；GQA 时不等 —— 正是 R11b 疑问的来源（与 STUDY_NOTES §3.3“注释 vs 存储”同类）。</p>')
+  + S('prefill 与 decode', '<p>批量 prefill 一次写满 0..S−1 行；decode 每步写第 pos 行；llama2.c 两者都是每次一行。</p>')},
+{id:'B2', k:'mech', r:['R9'],
+ t:'RoPE · 原地旋转 q 与槽位里的 k',
+ e:'按 pos 旋转，不改变内存布局。KV cache 里存的是旋转后的 K：位置信息已写入，之后不再改变。',
+ tag:'rotn = i &lt; kv_dim ? 2 : 1   // GQA：k 只有 kv_dim 宽',
+ d: S('说明', '<p>RoPE 按 pos 旋转 q 和 k 的每一对分量。<code>s->k</code> 指向 KV cache 槽位，所以旋转在 KV cache 中原地发生 —— KV cache 存的是<b>旋转后</b>的 K。</p>')
+  + S('代码', code(264, `// RoPE relative positional encoding: complex-valued rotate q and k in each head
+for (int i = 0; i < dim; i+=2) {
+    int head_dim = i % head_size;
+    float freq = 1.0f / powf(10000.0f, head_dim / (float)head_size);
+    float val = pos * freq;
+    float fcr = cosf(val);
+    float fci = sinf(val);
+    int rotn = i < kv_dim ? 2 : 1; // how many vectors? 2 = q & k, 1 = q only
+    for (int v = 0; v < rotn; v++) {
+        float* vec = v == 0 ? s->q : s->k; // the vector to rotate (query or key)
+        float v0 = vec[i];
+        float v1 = vec[i+1];
+        vec[i]   = v0 * fcr - v1 * fci;
+        vec[i+1] = v0 * fci + v1 * fcr;
+    }
+}`))
+  + S('为什么重要', UL(['K<sub>t</sub> 的旋转角只取决于它自己的 t → 写入后不需要重算（支撑“不变量”卡片）。','GQA：k 只有 kv_dim 宽，i ≥ kv_dim 时只旋转 q（<code>rotn = 1</code>）。','数学：旋转后 score 只依赖相对距离（STUDY_NOTES §2.2）。']))},
+{id:'B4', k:'mech', r:['R7','R9'], ch:['c2'],
+ t:'多头 = 步长视图',
+ e:'4096 = 32 头 × 128：第 h 头就是 s->q + h·128，没有拆分拷贝。GQA：第 h 个 Q 头读取第 h/kv_mul 个 KV 头。',
+ tag:'q + h·head_size ｜ k,v: (h / kv_mul)·head_size',
+ d: S('说明', '<p>多头不是单独的数据结构，而是<b>下标解释</b>：同一段 4096 个 float，按步长 128 看成 32 段。GQA 让每 4 个 Q 头的下标映射到同一段 K/V 物理内存（<code>h / kv_mul</code>）。</p>')
+  + S('代码', code(281, `// multihead attention. iterate over all heads
+int h;
+#pragma omp parallel for private(h)
+for (h = 0; h < p->n_heads; h++) {
+    // get the query vector for this head
+    float* q = s->q + h * head_size;
+    // attention scores for this head
+    float* att = s->att + h * p->seq_len;
+    // iterate over all timesteps, including the current one
+    for (int t = 0; t <= pos; t++) {
+        // get the key vector for this head and at this timestep
+        float* k = s->key_cache + loff + t * kv_dim + (h / kv_mul) * head_size;`))
+  + S('三个模型的参数', T([['','stories15M（本机）','Llama-2 7B','Llama-3 8B'],['dim / n_heads / head_size','288 / 6 / 48','4096 / 32 / 128','4096 / 32 / 128'],['n_kv_heads / kv_mul','6 / 1','32 / 1','8 / 4'],['kv_dim','288','4096','1024 = 8 × 128']]))
+  + S('并行', '<p><code>#pragma omp parallel for</code>：头之间完全独立 → 每个核心处理若干个头（GPU 上对应线程块）。这是 C 版的 <code>.view(n_heads, head_dim)</code>（STUDY_NOTES §2.4）。</p>')},
+{id:'B5', k:'mech', r:['R6','R7','R9'], ch:['c2'],
+ t:'Attention · 扫描 KV cache t = 0..pos',
+ e:'q 与每个历史 k_t 点积 → softmax → 按权重累加 v_t。每生成 1 个 token，每层都要读 (pos+1) 行 K 和 V。',
+ tag:'att 缓冲 [n_heads, seq_len]：每个头只存 1 行分数',
+ d: S('说明', '<p>每个头：<code>att[t] = q·k<sub>t</sub> / √head_size</code>（t = 0..pos）→ softmax → <code>xb = Σ att[t]·v<sub>t</sub></code>。</p>')
+  + S('代码', code(293, `        // calculate the attention score as the dot product of q and k
+        float score = 0.0f;
+        for (int i = 0; i < head_size; i++) {
+            score += q[i] * k[i];
+        }
+        score /= sqrtf(head_size);
+        // save the score to the attention buffer
+        att[t] = score;
+    }
+
+    // softmax the scores to get attention weights, from 0..pos inclusively
+    softmax(att, pos + 1);
+
+    // weighted sum of the values, store back into xb
+    float* xb = s->xb + h * head_size;
+    memset(xb, 0, head_size * sizeof(float));
+    for (int t = 0; t <= pos; t++) {
+        // get the value vector for this head and at this timestep
+        float* v = s->value_cache + loff + t * kv_dim + (h / kv_mul) * head_size;
+        // get the attention weight for this timestep
+        float a = att[t];
+        // accumulate the weighted value into xb
+        for (int i = 0; i < head_size; i++) {
+            xb[i] += a * v[i];
+        }
+    }`))
+  + S(NB + '三个容易忽略的事实', UL(['<b>causal mask = 循环上界 t ≤ pos</b>：未来的行既没写入也不会被读。只有一次计算 S 行的批量 prefill 才需要显式的 −∞ 下三角。','<b>[S,S] 在 llama2.c 里从不出现</b>：每次一行，<code>att</code> 只需 [n_heads, seq_len]（L88），每个头一行分数。','R9 的示意代码把结果写进 <code>s->xb2</code>；实际代码写回 <code>s->xb</code>（L307），再 <code>matmul(s->xb2, s->xb, wo)</code>（L322）。']))
+  + S('访存量', '<p>每个 token、每层读 <code>2·(pos+1)·kv_dim</code> 个元素；全模型 <code>2·n_layers·(pos+1)·kv_dim</code> —— 随 pos 线性增长 → 瓶颈 #2。</p>')},
+{id:'B6', k:'next', r:['R11a'], ch:['c1'],
+ t:'Wo + 残差 → FFN(SwiGLU) + 残差',
+ e:'FFN 的 w1/w3/w2 约占每层 2/3 参数：decode 每个 token 读取的权重，大部分在这里。',
+ tag:'下一步：R11a / R12 提出，尚未展开',
+ d: S('说明', '<p>attention 输出经 Wo 回到残差流；随后 FFN：<code>w2(silu(w1·x) ⊙ w3·x)</code>，再加回残差。</p>')
+  + S('代码', code(321, `// final matmul to get the output of the attention
+matmul(s->xb2, s->xb, w->wo + l*dim*dim, dim, dim);`) + code(334, `matmul(s->hb, s->xb, w->w1 + l*dim*hidden_dim, dim, hidden_dim);
+matmul(s->hb2, s->xb, w->w3 + l*dim*hidden_dim, dim, hidden_dim);`) + code(348, `matmul(s->xb, s->hb, w->w2 + l*dim*hidden_dim, hidden_dim, dim);`))
+  + S('为什么是下一步', T([['Llama-2 7B 每层','参数量','占比'],['Attention：Wq Wk Wv Wo = 4 × 4096²','67.1 M','≈ 33%'],['FFN：w1 w2 w3 = 3 × 4096 × 11008','135.3 M','≈ 67%']]) + '<p>decode 每个 token 读取的权重字节，约 2/3 来自 FFN —— 这就是对话里提出的下一步：“FFN 如何进一步放大权重搬运瓶颈”。（再往后是 MoE：每个 token 只激活部分 FFN，目的同样是减少读取的字节 —— 尚未讨论。）</p>')
+  + S('容易混淆', '<p><code>hidden_dim</code> 是 FFN 内部的展宽宽度，不是层数（STUDY_NOTES §2.3）。</p>')},
+{id:'B7', k:'mech', r:['R6'],
+ t:'final norm → wcls → logits → sample',
+ e:'n_layers 层结束后，x 乘 wcls 得到 [vocab] logits，采样出 next，交回 generate()。',
+ tag:'matmul(s->logits, x, w->wcls, dim, vocab_size)',
+ d: S('说明', '<p>n_layers 层结束后，x 经 final rmsnorm，乘 <code>wcls</code>（[vocab, dim]）得到 [vocab] 的 logits；采样出 next，交回 generate()。</p>')
+  + S('代码', code(356, `// final rmsnorm
+rmsnorm(x, x, w->rms_final_weight, dim);
+
+// classifier into logits
+matmul(s->logits, x, w->wcls, p->dim, p->vocab_size);
+return s->logits;`))
+  + S('细节', UL(['<code>wcls</code> 可与 embedding 共享（weight tying；stories15M 的 vocab_size 为正 → 共享）。','prompt 阶段这里的结果会被丢弃（见 generate()）。','采样策略：站点第 11 页 sampling-strategies。']))},
+
+// 03 Prefill · Decode · KV cache · weights
+{id:'C1', k:'mech', r:['R1','R3','R6','R7'], ch:['c4'],
+ t:'Prefill · 一次处理整个 prompt',
+ e:'S 行同时经过每一层：[S,4096]·W 是 GEMM，每个权重被 S 行复用 → compute-bound。写满 KV cache 0..S−1 行，最后一行产生首 token。',
+ tag:'指标 TTFT ｜ llama.cpp 日志：prompt eval time',
+ d: S('说明', '<p>S 行同时经过每一层：<code>[S,4096]·W</code> 是矩阵×矩阵（GEMM），每个权重从内存读一次被 S 行复用 → 算术强度 ≈ S → compute-bound，Tensor Core 利用率高。</p>')
+  + S('每层的形状（MHA，S = 3：“我 爱 写”）', T([['步骤','形状'],['X','[3, 4096]'],['Q, K, V（3 个）','各 [3, 4096]（融合：[3, 12288] 再切分）'],['每头分数 Q·Kᵀ','[3, 3]，右上角置 −∞（下三角在这里，R7）'],['softmax · V → 拼接各头 → Wo','[3, 4096]'],['K、V 写入 KV cache','第 0..2 行']]))
+  + S('输出', UL(['KV cache 0..S−1 行写满；Q 用完即丢。','只有最后一行的 logits 有用 → 首 token。', NB + ' 分数矩阵的边长是“本次参与计算的 token 数” S，不是 KV cache 预留的 max_seq_len。']))
+  + S('指标与日志', '<p>TTFT（首 token 延迟）。llama.cpp：<code>prompt eval time</code>（tokens/s 通常远高于 eval）。</p>')
+  + S('在 llama2.c 中', '<p>没有这条并行路径：prompt 也是每次一行调用 forward（见 generate() 与“统一视角”）。</p>')},
+{id:'C3', k:'note', r:['NOTE'], ch:['c4'],
+ t:'统一视角：每步处理几行 Q',
+ e:'整段 prefill、chunked prefill、decode 是同一个计算，只差每步处理 S / C / 1 行。KV cache 是让序列可以任意切分的接口。',
+ tag:'每头分数：[S,S] → [C, P+C] → [1, pos+1]',
+ d: S('结论', '<p>只有一个计算，变量是“每步处理几行 Q”。KV cache 是让一个序列可以被任意切分的接口：chunk 能切分，是因为第 k 块能从 KV cache 读到前 P 行的 K/V。</p>')
+  + S('同一个计算的六种形态', T([['形态','每步 Q 行数','每头分数矩阵','读 KV cache','权重复用 ≈ 算术强度'],['整段 prefill','S','[S, S]（下三角）','不读（K/V 已在手中）','S'],['chunked prefill 第 k 块','C','[C, P+C]','前 P 行','C'],['decode（单序列）','1','[1, pos+1]','0..pos','1'],['decode（batch B）','B × 1','B 个 [1, pos<sub>i</sub>+1]','各自的 KV cache','权重 B；KV 仍是 1'],['llama2.c 的 prompt 阶段','1','[1, pos+1]','0..pos','1'],['投机解码的验证','≈ k+1','[k+1, pos+k+1]','0..pos','k+1']]))
+  + S('对 R11a 说法的修正', '<p>“Chunked Prefill 把临时矩阵限制在 [512, 512]”不准确：第 k 块的 Q 要看到前面所有块，分数矩阵是 <b>[C, P+C]</b>。attention 总计算量仍是 O(S²)，只是分摊到多步。</p>')
+  + S('延伸', '<p>投机解码（PARKED）：验证 k 个候选 = 一次约 k+1 行的小 prefill，把 decode 的 GEMV 变成小 GEMM。</p>')},
+{id:'C2', k:'mech', r:['R1','R6','R8'], ch:['c1','c2'],
+ t:'Decode · 每步 1 个 token',
+ e:'[1,4096]·W 退化成 GEMV，每个权重只用 1 次。每生成 1 个 token：读一遍全部权重 + 读 0..pos 行 K/V → memory-bound。',
+ tag:'指标 TPOT ｜ llama.cpp 日志：eval time',
+ d: S('说明', '<p>每步只有 1 行：<code>[1,4096]·W</code> 退化为向量×矩阵（GEMV），每个权重读进来只用 1 次（2 FLOP / 2 Byte）→ 计算单元在等内存 → memory-bound。</p>')
+  + S('每一步', UL(['计算 1 行 q / k / v（k、v 直接写进 KV cache 第 pos 行）。','q 扫描 KV cache 0..pos 行 → 新的 x → … → 1 个新 token。']))
+  + S('访存量', '<p>每步 ≈ <b>全部权重</b> + <code>2·n_layers·(pos+1)·kv_dim·sizeof(dtype)</code>。前一项决定短对话的速度，后一项决定长对话的降速幅度。</p>')
+  + S('指标与日志', '<p>TPOT（每个输出 token 的耗时）。llama.cpp：<code>eval time</code>。</p>')},
+{id:'C5', k:'mech', r:['R7','R10'], ch:['c1'],
+ t:'权重 · mmap 只读映射',
+ e:'PROT_READ 映射 model.bin，缺页时才读盘。它解决冷启动与零拷贝；decode 的“反复读”发生在另一层。',
+ tag:'大小 = n_layers·dim·kv_dim…：只由模型结构决定',
+ fix:[['R7','“反复读” = 反复读磁盘','是内存 → 计算核心']],
+ d: S('说明', '<p>model.bin 被 <code>PROT_READ</code> 映射进地址空间；第一次访问某页时才缺页读盘进 page cache。它解决的是冷启动、零拷贝、多进程共享（STUDY_NOTES §5.1–5.2）。</p>')
+  + S('代码', code(158, `*data = mmap(NULL, *file_size, PROT_READ, MAP_PRIVATE, *fd, 0);`) + code(119, `w->wq = ptr;
+ptr += n_layers * p->dim * (p->n_heads * head_size);
+w->wk = ptr;
+ptr += n_layers * p->dim * (p->n_kv_heads * head_size);
+w->wv = ptr;
+ptr += n_layers * p->dim * (p->n_kv_heads * head_size);`))
+  + S(FX('R7') + '纠偏', '<p>mmap 负责 <b>磁盘 → 内存</b>（一次）；decode 每个 token 的“反复读”是 <b>内存 → 计算核心</b>（每 token 一次）。两层不是一回事。</p>')
+  + S('R10 对照', T([['','尺寸','由什么决定'],['权重 wk','n_layers × dim × kv_dim','模型结构'],['KV cache key_cache','n_layers × seq_len × kv_dim','上下文长度']]))
+  + S('不变量', '<p>推理全程只读（PROT_READ，写入即 SIGSEGV）。同类权重跨层首尾拼接，所以 <code>w->wk + l·dim·kv_dim</code> 就是第 l 层的 Wk。</p>')},
+{id:'C6', k:'mech', r:['R6','R8','R10','R12'], ch:['c2','c3'],
+ t:'KV cache · 按 max_seq_len 一次预留',
+ e:'key_cache / value_cache 各 n_layers × seq_len × kv_dim，启动时 calloc，之后只按 pos 追加。每层可看成一张 seq_len × kv_dim 的表。',
+ tag:'bytes = 2 · n_layers · seq_len · kv_dim · sizeof(dtype)',
+ fix:[['R8','n_layers = batch','n_layers 是深度；多请求再 × B'],['R12',null,'按 max_seq_len 预留（已确认）']],
+ d: S('说明', '<p>K、V 两块各 <code>n_layers × seq_len × kv_dim</code> 个 float，启动时一次 calloc；之后只按 pos 追加。每一层可看成一张 seq_len × kv_dim 的表：每行一个 token（“我”“爱”“写”…），每列一个特征。</p>')
+  + S('代码', code(79, `int kv_dim = (p->dim * p->n_kv_heads) / p->n_heads;`) + code(86, `s->key_cache = calloc(p->n_layers * p->seq_len * kv_dim, sizeof(float));
+s->value_cache = calloc(p->n_layers * p->seq_len * kv_dim, sizeof(float));`))
+  + S('估算（R12）', T([['模型','配置','KV cache（K+V）','每 token 增量'],['stories15M（本机）','6 层 · kv_dim 288 · seq_len 256 · fp32','3.375 MiB','13.5 KiB'],['Llama-2 7B（MHA）','32 层 · kv_dim 4096 · n_ctx 4096 · f16','2 GiB','512 KiB'],['Llama-3 8B（GQA）','32 层 · kv_dim 1024 · n_ctx 8192 · f16','1 GiB','128 KiB'],['Llama-3 8B，-c 131072','同上','16 GiB','128 KiB']]) + '<p>多个请求再 × B（每个序列一份）。</p>')
+  + S(NB + '预留 ≠ 占用（本机实测，glibc 2.39）', T([['操作','RssAnon'],['calloc 之前','100 kB'],['calloc(1 GiB) 之后','104 kB（只多 4 kB）'],['写 pos 0..127（32 层）','≈ 64 MiB'],['写 pos 0..255','≈ 128 MiB'],['写 pos 0..511','≈ 256 MiB']]) + '<p>大块 calloc 走匿名 mmap，物理页在第一次写入时才分配。所以 CPU 上 llama2.c 的 KV cache 是“按 max_seq_len 预留地址、按 pos 分配物理页”；GPU 上 cudaMalloc 分配即占用 —— R12 说的“启动即占满”指的是这种情况。</p>')
+  + S('纠偏与确认', UL([FX('R8') + 'n_layers 是深度，不是 batch；单请求的 KV cache 是 [n_layers][seq_len][kv_dim]。','<span class="b ok">R12</span>按 max_seq_len（-c / n_ctx）一次预留，已确认。']))},
+{id:'C4', k:'note', r:['NOTE'], ch:['c2'],
+ t:'不变量：causal mask ⇒ K/V 可缓存',
+ e:'token t 在每一层的隐状态只依赖 token 0..t，之后的 token 改变不了历史 K_t / V_t。只有“权重只读”还不够。',
+ tag:'进入 forward(·,pos)：各层 0..pos−1 行有效且不再写入',
+ d: S('命题', '<p>token t 在第 l 层的隐状态 h<sub>t</sub><sup>l</sup> 只依赖 x<sub>0</sub>..x<sub>t</sub>。</p>')
+  + S('归纳证明', UL(['l = 0：h<sub>t</sub><sup>0</sup> = embedding(x<sub>t</sub>)，成立。','若第 l 层成立：h<sub>t</sub><sup>l+1</sup> = h<sub>t</sub><sup>l</sup> + Attn(q<sub>t</sub>; k<sub>0..t</sub>, v<sub>0..t</sub>) + FFN(…)，右边只用到第 l 层的 0..t → 仍只依赖 x<sub>0..t</sub>。']))
+  + S('推论', '<p>K<sub>t</sub> = RoPE<sub>t</sub>(Wk · norm(h<sub>t</sub>))、V<sub>t</sub> 一经写入就是最终值；之后的 token 改变不了它们。这是 R6“K1..K3 一个字节都没变”的完整理由 ——“权重只读”只是一半，另一半是 <b>causal 性质</b>。</p>')
+  + S('反例', '<p>双向注意力（BERT）：追加一个 token，所有旧 token 的高层隐状态都会变化 → 不能做 KV 缓存。</p>')
+  + S('mask 与 KV cache 的关系', '<p>R7 的 causal mask（下三角）与 R6 的 KV cache 是同一个性质的两面：mask 保证 causal，causal 保证可缓存。在 llama2.c 里，mask 就是循环上界 <code>t ≤ pos</code>。</p>')
+  + S('代码级不变量', '<p>进入 <code>forward(·, pos)</code> 时：每层 KV cache 的 0..pos−1 行有效且不再写入；返回时：0..pos 行有效。</p>')},
+{id:'USR', k:'usr', gap:10, t:'你的三条结论 → 图中位置（可点击）', html: USR,
+ d: S('你的结论与对应机制', T([['你的结论','图中位置','机制'],['T1 权重要全部放到 GPU；-ngl 没设满 → 延迟大幅上升','瓶颈 #1 → -ngl','结论正确。机制：留在 CPU 的层受 DDR 带宽限制；t ≈ W<sub>gpu</sub>/BW<sub>vram</sub> + W<sub>cpu</sub>/BW<sub>ddr</sub>'],['T2 pos 增长 → KV cache 增长；f16 / q8_0 / q4_0','瓶颈 #2 → KV 量化 / GQA → -ctk/-ctv','正确。容量和带宽同时受影响：每个 token 还要把 0..pos 行全部读一遍'],['T3 prompt 长度与 KV 增长 → Q·Kᵀ 会不会撑爆显存','瓶颈 #4 → FlashAttention / Chunked Prefill → -fa / -ub','分数矩阵边长 = 本次参与计算的 token 数；FlashAttention 不把它写回 HBM；不开 -fa 时临时矩阵随 ub × 上下文增长']]))},
+
+// 04 bottlenecks (+ parked)
+{id:'E4', k:'neck', r:['R3','R4'], ch:['c4'], usr:['T3'], al:'C1',
+ t:'瓶颈 #4 · 长 prompt 独占 GPU',
+ e:'32K token 的 prefill 连续计算几百 ms：同卡的 decode 全部暂停（队头阻塞），输出卡顿；激活随 token 数上涨。',
+ tag:'影响自己的 TTFT，也影响其他请求的 TPOT',
+ d: S('R3 的例子', '<p>50 个请求在 decode（每步约 15 ms），进来一个 32K 的 prompt：不切分的 prefill 约 500 ms，这期间 50 个请求全部暂停 —— 输出卡顿半秒（队头阻塞）。</p>')
+  + S('两种影响', UL(['自身：TTFT 长（等待）。','其他请求：TPOT 抖动（卡顿）。']))
+  + S('R3 给出的两个原因', UL(['A 队头阻塞（主要原因）→ Chunked Prefill。','B 激活峰值 → 切块限制峰值。']))
+  + S(NB + '补充', '<p>平方级的 [S,S] 分数矩阵，现代实现靠 <b>FlashAttention</b> 解决（不写回 HBM）；切块真正解决的是调度公平，以及随 token 数线性增长的激活（MLP 中间 [tokens, hidden_dim]、logits 等）。</p>')
+  + S('关联', UL(['R4：在 Copilot 中看到的“长时间等待”≈ TTFT。','你的结论 T3 对应这里。']))},
+{id:'E1', k:'neck', r:['R7','R8'], ch:['c1','c4'], usr:['T1'], al:'C2',
+ t:'瓶颈 #1 · 每个 token 读一遍全部权重',
+ e:'片上 SRAM 只有几十 MB，权重几 GB 到几十 GB：每生成 1 个 token，n_layers 层权重都要从 HBM 读到计算核心；计算在等数据。',
+ tag:'HBM 2–3.35 TB/s → SRAM ｜ CPU：DRAM → L3/L2/L1',
+ fix:[['R8','一层权重整块装进 SRAM','按 tile 流式读取，层与 SRAM 不对应']],
+ d: S('说明', '<p>片上 SRAM（寄存器 / 共享内存 / L1 / L2）只有几十 MB；权重几 GB 到几十 GB。每生成 1 个 token，n_layers 层的全部权重都必须从 HBM 读到计算核心一次；计算很快完成，时间花在等数据。</p>')
+  + S(FX('R8') + '纠偏', '<p>不是“一层装进 SRAM 再计算”—— Llama-2 7B 一层 f16 约 0.4 GB，远大于 SRAM；实际按 tile 流式读取。“层”与 SRAM 没有对应关系。</p>')
+  + S('硬件量级', T([['','带宽','片上缓存'],['A100 80GB','HBM2e ≈ 2.0 TB/s','L2 40 MB'],['H100 SXM','HBM3 ≈ 3.35 TB/s','L2 50 MB'],['CPU（llama2.c）','DDR 几十～一百多 GB/s','L3 几 MB～几十 MB']]))
+  + S('CPU 视角', '<p>llama2.c 的 matmul 内层 <code>w[i*n + j]</code> 顺序读取权重，每个权重只用一次，cache 没有复用 —— 同一个瓶颈，换了硬件。</p>')
+  + S('关联', UL(['你的结论 T1 对应这里。','FlashAttention 也来自同一个硬件事实（见 relates 箭头）。']))},
+{id:'RF', k:'note', r:['NOTE'], ch:['c1','c2'],
+ t:'Roofline：tok/s 上限 = 带宽 ÷ 每 token 字节',
+ e:'GEMV 每读 1 个 f16 权重（2 B）只做 2 FLOP → 强度 ≈ 1；GPU 拐点约 150–300 FLOP/B。batch 有 B 行 → 强度 ≈ B。',
+ tag:'Llama-2 7B f16 13.5 GB ÷ 2 TB/s ⇒ ≲ 150 tok/s（B=1）',
+ d: S('上限公式', '<p><code>tok/s（B=1）≲ 内存带宽 ÷ 每 token 字节（权重 + KV）</code></p>')
+  + S('例子', UL(['Llama-2 7B f16 ≈ 13.5 GB；A100 2.0 TB/s → ≈ 6.7 ms/token → ≲ 150 tok/s。','同模型 4-bit ≈ 3.9 GB → 同卡 ≲ 500 tok/s（均为上限，实际更低）。']))
+  + S('算术强度', '<p>GEMV 每读 1 个 f16 权重（2 B）做 1 次乘加（2 FLOP）→ ≈ 1 FLOP/B；batch 有 B 行 → ≈ B FLOP/B。</p>')
+  + S('拐点（ridge point）', '<p>= 峰值算力 ÷ 带宽：A100 312 TFLOPS / 2.0 TB/s ≈ 156；H100 ≈ 989 / 3.35 ≈ 295。B 远小于拐点时，decode 受带宽限制 —— 这是 R8“batch 越大越划算”的定量版本。</p>')
+  + S('注意', '<p>KV 读取不随 batch 分摊（每个序列一份）→ 链 #2。</p>')},
+{id:'E2', k:'neck', r:['R9','R11a'], ch:['c2'], usr:['T2'], al:'C6',
+ t:'瓶颈 #2 · KV cache 随 pos 线性增长',
+ e:'容量 ∝ 上下文 × 并发；带宽：每步都要扫描 0..pos 行。batching 能分摊权重，不能分摊 KV：每个序列一份。',
+ tag:'长对话越来越慢；并发一高就 OOM',
+ d: S('两方面压力', UL(['<b>容量</b>：KV cache = 2·n_layers·n_ctx·kv_dim·bytes·B，与上下文和并发同时成正比。','<b>带宽</b>：每个 decode 步都要把 0..pos 行全部读一遍（Attention 卡片里的两个 t 循环）。']))
+  + S(NB + 'batching 不能分摊 KV', '<p>权重被所有序列共享；KV cache 是每个序列私有的。满上下文时：</p>' + T([['模型（f16）','每序列每步读 KV','权重','KV 与权重持平的 B'],['Llama-2 7B @4K（MHA）','2 GiB','13.5 GB','≈ 6'],['Llama-3 8B @8K（GQA）','1 GiB','16 GB','≈ 15']]) + '<p>MHA 下 batch 稍大，KV 读取就成为主要开销 —— 这是引入 GQA 的直接原因。</p>')
+  + S('关联', UL(['你的结论 T2 对应这里。']))},
+{id:'E3', k:'neck', r:['R7','R11a','R12'], ch:['c3'],
+ t:'瓶颈 #3 · 按 max_seq_len 连续预留',
+ e:'每个序列按最长可能预留一整块：只用 10 个 token 也占满 32K 槽位 → 碎片；并发数由“预留量”而不是“实际用量”决定。',
+ tag:'llama2.c：calloc(n_layers·seq_len·kv_dim)',
+ d: S('说明', '<p>llama2.c：<code>calloc(n_layers·seq_len·kv_dim)</code> —— 单序列，按最长可能一次预留。服务化后如果每个序列都这样预留一整块连续空间：</p>' + UL(['只用 10 个 token 的序列也占满 32K 槽位（内部碎片）；','长度不同的序列释放后留下大小不一的空洞（外部碎片）；','能同时服务的序列数由“预留量”而不是“实际用量”决定。']))
+  + S('补充', '<p>CPU 上虚拟地址可以“只预留不占用”（见 KV cache 卡片的实测），但 GPU 上 cudaMalloc 默认分配即占用 —— 所以这个问题在 GPU 上最突出。R12 确认：llama2.c / llama.cpp 都在启动时按上下文长度一次分配。</p>')},
+{id:'P3', k:'park', r:['R4'], ch:['c4'], gap:44,
+ t:'观察：Copilot 先长时间等待、再整段输出',
+ e:'等待 ≈ TTFT（长上下文排队 + prefill）；整段输出 ≈ 攒批/投机 + 网关缓冲、TCP 队头阻塞 + UI 节流。多因素叠加。',
+ tag:'R4 ｜ 现象 ↔ 瓶颈 #4',
+ d: S('R4 的结论（多因素叠加，属推测）', UL(['<b>等待时间长</b> ≈ TTFT：长上下文（打开的文件、历史轮次）在服务端排队 + prefill。','<b>整段输出</b> ≈ 生成端可能一次产出多个 token（攒批 / 投机解码）+ 网关缓冲、TCP 队头阻塞 + 前端 Markdown 渲染节流。']))
+  + S('在图中', '<p>“等待”对应瓶颈 #4；“整段输出”涉及网络与前端，不在本图范围内。</p>')},
+{id:'P1', k:'park', r:['R1','R5'],
+ t:'PD 分离（Prefill / Decode disaggregation）',
+ e:'两阶段的瓶颈相反 → 拆到不同硬件池；代价是跨机传输 KV cache。R5 中暂不展开。',
+ tag:'R1 · R5',
+ d: S('说明', '<p>prefill 受算力限制、decode 受带宽限制，混合运行互相干扰 → 拆到不同硬件池分别扩缩；代价：prefill 产生的 KV cache 要跨卡/跨机传给 decode 节点。</p>')
+  + S('为什么暂不展开', '<p>R1 提到；R5 中你决定暂不展开（会涉及集群通信）。它是链 #2（KV cache）与链 #4（长 prompt）扩展到集群规模后的下一步。</p>')},
+
+// 05 optimizations
+{id:'I4a', k:'birth', r:['R1','R3'], ch:['c4'], al:'E4',
+ t:'Chunked Prefill',
+ e:'按 token 预算（如 512）把长 prompt 切块；每步 = 1 块 prefill + 一批 decode。GEMM 仍然足够大，单步耗时有上限。',
+ tag:'每块分数 [C, P+C]：需要读前面各块写入 KV cache 的 K/V',
+ fix:[['R3','按 GPU 核数开“进程池”切分','按 token 预算切，为调度公平']],
+ d: S('做法', '<p>设定每步 token 预算（如 512；vLLM 的 <code>max_num_batched_tokens</code>）。长 prompt 被切成多块，每步 = 1 块 prefill + 一批 decode token，组成一个 batch。</p>')
+  + S('为什么仍然高效', UL(['每步仍有几百行 → 依然是 GEMM，Tensor Core 利用率高。','单步耗时被预算限制 → decode 不会被长时间阻塞。','预算是吞吐与 TPOT 之间的权衡参数（R3）：大块偏吞吐，小块偏延迟。']))
+  + S(NB + '依赖 KV cache', '<p>第 k 块的 Q 必须看到前面所有块的 K/V：每头分数矩阵是 <b>[C, P+C]</b>，不是 [C, C]。切块可行，是因为前面各块已经写进 KV cache。</p>')
+  + S('实现', '<p>Sarathi-Serve 提出“chunked prefill + stall-free 调度”；vLLM V1 默认开启。llama.cpp：一次 llama_decode 的 token 按 <code>-ub</code> 切成 micro-batch。</p>')},
+{id:'I4b', k:'birth', r:['R1','NOTE'], ch:['c4'], usr:['T3'],
+ t:'FlashAttention',
+ e:'把 Q/K/V 分块读入 SRAM、在线 softmax：[S,S] 分数矩阵不写回 HBM，attention 的额外显存从 O(S²) 降到 O(S)。',
+ tag:'R1 只提到名字 ｜ llama.cpp：-fa',
+ d: S('说明', '<p>把 Q、K、V 按块读入 SRAM，在线 softmax（维护 running max 与 running sum），边计算边累加输出；[S,S] 分数矩阵不写回 HBM。</p>')
+  + S('效果', UL(['attention 的额外显存从 O(S²) 降到 O(S)。','计算量仍是 O(S²)，但 HBM 读写大幅减少 → 也更快。']))
+  + S('与瓶颈 #1 的关系', '<p>来自同一个硬件事实：HBM 慢、SRAM 快但小 ⇒ 能在 SRAM 里完成的计算，就不要写回 HBM。</p>')
+  + S('出处', '<p>R1 只提到名字，没有展开；这里补上它在图中的位置（NOTE）。llama.cpp：<code>-fa</code>。你的结论 T3（“Q·Kᵀ 会不会撑爆显存”）的答案在这里。</p>')},
+{id:'I1a', k:'birth', r:['R8'], ch:['c1','c2'], al:'E1',
+ t:'Batching：一次搬运，B 个请求共享',
+ e:'把 B 个请求的 [1,4096] 拼成 [B,4096]：权重只读一次，同时生成 B 个 token；算术强度 ≈ B。',
+ tag:'static batching 的问题：整批等待最慢的请求',
+ d: S('说明', '<p>读一次权重是固定成本，计算开销很小 ⇒ 让更多行共享这一次读取：<code>[B,4096]·W</code>，一次读取生成 B 个 token。算术强度 ≈ B。</p>')
+  + S('static batching 的问题', '<p>一批中最长的请求决定整批何时结束；先结束的位置只能空等 → 引出 Continuous Batching。</p>')
+  + S(NB + '边界', '<p>只分摊<b>权重</b>；KV 是每个序列私有的，不能分摊（→ 瓶颈 #2）。</p>')},
+{id:'I1b', k:'birth', r:['R3','R8','R11a'], ch:['c1','c4'], gap:18,
+ t:'Continuous Batching',
+ e:'按每一步（iteration）调度：生成 EOS 的请求立即退出，新请求立即加入；新请求的 prefill 块与 decode 合并在同一步。',
+ tag:'Orca / vLLM / SGLang ｜ llama-server 多 slot',
+ d: S('说明', '<p>按 iteration（每一步）调度，而不是按请求：每步结束检查哪些请求生成了 EOS → 立即退出；空出的位置立即分配给新请求。</p>')
+  + S('与 Chunked Prefill 结合', '<p>新请求的 prefill 被切块，与正在运行的 decode 合并在同一步（R3：512 个 prefill token + 50 个 decode token）。</p>')
+  + S('实现', '<p>Orca（iteration-level scheduling）、vLLM、TGI、SGLang；llama-server 的多 slot（<code>-np</code>）+ <code>-cb</code>。</p>')},
+{id:'I2a', k:'birth', r:['R7','R11b'], ch:['c2'], al:'E2',
+ t:'GQA（训练期确定）',
+ e:'Wk/Wv 本身做成 [4096,1024]：32 个 Q 头共享 8 个 KV 头 → KV cache 与 KV 带宽 ÷4，Wk/Wv 参数与计算也 ÷4。',
+ tag:'kv_dim = 8×128 = 1024 ｜ Wqkv [4096, 4096+1024+1024]',
+ fix:[['R11b','先算 4096 维再压缩到 1024','直接投影出 1024 维']],
+ d: S('说明', '<p>从模型结构上减少 KV 头：Wk、Wv 训练时就是 [4096, 1024]（8 个 KV 头 × 128），32 个 Q 头每 4 个共享 1 个 KV 头。</p>')
+  + S('收益', UL(['KV cache 容量、KV 读取带宽 ÷4。','Wk / Wv 的参数与计算也 ÷4。','融合 Wqkv 变成 [4096, 6144]，按 4096 / 1024 / 1024 不等分切分。']))
+  + S(FX('R11b') + '纠偏', '<p>不是“先算出 4096 维的 K 再压缩到 1024 维”；而是权重直接投影出 1024 维的 K，KV cache 每行自然是 1024。</p>')
+  + S('约束', UL(['训练期决定，推理期无法开启（MQA 是极端情况：1 个 KV 头）。','llama2.c 通过 <code>n_kv_heads</code> 支持：<code>kv_mul = n_heads / n_kv_heads</code>（L240）。','在你的项目里：查看 GGUF 元数据 <code>&lt;arch&gt;.attention.head_count_kv</code>。']))},
+{id:'I2b', k:'birth', r:['R9','R11a'], ch:['c2'], usr:['T2'],
+ t:'KV cache 量化（推理期）',
+ e:'KV 元素从 f16（2 B）压缩到 q8_0（≈1.06 B）/ q4_0（≈0.56 B）：写入时量化，扫描 t ≤ pos 时反量化。容量和带宽同时下降。',
+ tag:'代价：少量反量化指令 + 少量精度',
+ d: S('说明', '<p>KV 元素从 f16（2 B）压缩成 q8_0（每 32 个元素 1 个 f16 scale + 32 个 int8 ≈ 1.06 B/元素）或 q4_0（≈ 0.56 B/元素）。写入槽位时量化，扫描 t ≤ pos 时反量化。</p>')
+  + S('收益与代价', UL(['容量与扫描带宽同时下降：约 −47%（q8_0）/ −72%（q4_0）。','代价：点积中多几条反量化指令；少量精度损失（K 通常比 V 更敏感）。']))
+  + S('在 llama.cpp 中', '<p><code>-ctk / -ctv</code>；量化 V 通常需要同时开启 <code>-fa</code>。对应你的结论 T2。</p>')},
+{id:'I3', k:'birth', r:['R3','R7','R11a','R12'], ch:['c3'], al:'E3',
+ t:'PagedAttention（vLLM）',
+ e:'显存池仍在启动时分配，但池内按 16 token 一块分配：每个序列一张 block table，逻辑 pos → 物理块，按需使用。',
+ tag:'k = pool[table[t/16]] + (t%16)·kv_dim + …',
+ d: S('说明', '<p>显存池仍在启动时一次分配（R3：profile run 测出激活峰值后，剩余显存全部用作 KV 池）；变化的是<b>池内的分配粒度</b>：每 16 个 token 一个物理块，按需分配；每个序列一张 block table。</p>')
+  + S('寻址对比', code(0, `// llama2.c：连续 KV cache（每序列按 max_seq_len 预留一整块）
+float* k = key_cache + loff + t*kv_dim + (h/kv_mul)*head_size;
+
+// PagedAttention：多一次查表 —— 逻辑块 → 物理块
+int blk = block_table[seq][t / BLOCK];          // BLOCK = 16
+float* k = k_pool[l] + (blk*BLOCK + t % BLOCK)*kv_dim + (h/kv_mul)*head_size;`))
+  + S('与操作系统虚拟内存的对应', T([['操作系统','PagedAttention'],['虚拟地址','(seq, pos)'],['页表','block table'],['物理页','KV block（16 token）'],['缺页 → 分配','写满一块 → 再分配一块'],['共享页 / 写时复制','共享前缀（prefix caching，R1 提到）']]))
+  + S(NB + '对 R12 的补充', '<p>vLLM 并非“不预留”，而是“整个池子预留、池内按块分配”；llama2.c 是“每个序列按 max_seq_len 整块预留”。llama.cpp：池大小由 <code>-c</code> 决定。</p>')},
+{id:'P2', k:'park', r:['R4'], al:'P3',
+ t:'投机解码（Speculative Decoding）',
+ e:'小模型先生成 k 个候选，大模型一次前向并行验证约 k+1 行 —— 用 prefill 的形状完成 decode 的工作，GEMV → 小 GEMM。',
+ tag:'R4 提到 ｜ 原理见“统一视角”',
+ d: S('说明', '<p>小模型（或 n-gram / 自投机）先生成 k 个候选 token；大模型一次前向并行验证约 k+1 行，接受最长匹配前缀（拒绝采样保证输出分布不变）。</p>')
+  + S('在图中', '<p>用 prefill 的形状完成 decode 的工作：把 GEMV 变成小 GEMM，提高算术强度（见“统一视角”）。R4 提到，尚未展开。</p>')},
+
+// 06 llama.cpp
+{id:'K1', k:'knob', r:['R9','R11a'], ch:['c4'], usr:['T3'], al:'I4a',
+ t:'-ub / -b · -fa',
+ e:'-ub 是物理 micro-batch：一次 llama_decode 的 prompt 按 ≤ ub 个 token 分块计算，即 chunk 的粒度。-fa 开启 FlashAttention。',
+ tag:'日志：prompt eval time ↔ prefill ↔ TTFT',
+ d: S('参数', T([['参数','含义'],['-b / --batch-size','逻辑 batch：一次 llama_decode 最多提交多少 token（默认 2048）'],['-ub / --ubatch-size','物理 micro-batch：一次实际送入计算图的 token 数（默认 512）= prefill 的块大小'],['-fa / --flash-attn','FlashAttention 内核']]))
+  + S('T3：Q·Kᵀ 会不会撑爆显存', '<p>不开 -fa 时，KQ 临时矩阵约为 n_head × ub × n_ctx 个 f32（Llama-3 8B、ub 512、-c 8192：≈ 512 MiB），随 ub 和上下文一起增长；开启 -fa 后不再整块生成。</p>')
+  + S('日志', '<p><code>prompt eval time</code> ↔ prefill ↔ TTFT。</p>')},
+{id:'K2', k:'knob', r:['R9','R11a'], ch:['c1','c3'], usr:['T1'], al:'I1a', alo:30,
+ t:'-ngl（放到 GPU 的层数）',
+ e:'目标：全部层的权重都在最快的内存里。没放满时，留在 CPU 的层受 DDR 带宽限制，decode 速度下降约一个数量级。',
+ tag:'decode 时跨 PCIe 的主要是层边界的激活，不是权重',
+ d: S('目标', '<p>所有层的权重都放在同一块最快的内存（VRAM）里。</p>')
+  + S('没放满时（decode）', '<p>留在 CPU 的层就在 CPU 上计算，受 DDR 带宽限制；层边界只需传一个 dim 长的激活。</p><p><code>t/token ≈ W_gpu / BW_vram + W_cpu / BW_ddr</code></p>' + T([['4 GB 量化模型','估算','上限'],['全部在 GPU（VRAM 1000 GB/s）','≈ 4 ms','≲ 250 tok/s'],['一半在 CPU（DDR 60 GB/s）','≈ 2 + 33 ≈ 35 ms','≲ 28 tok/s（慢约 9×）']]))
+  + S(NB + '对 R9/R11a 的补充', '<p>变慢的主要原因是 DDR 带宽，而不是“每层把权重经 PCIe 来回拷贝”。大 batch 的 prompt 处理情况不同（实现可能把 CPU 侧权重临时传到 GPU 计算，此时 PCIe 带宽才成为因素）—— 以 profiling 结果为准。</p>')
+  + S('关联', UL(['对应你的结论 T1。','-c 过大会挤占它（见 -c 卡片的 relates 箭头）。']))},
+{id:'K3', k:'knob', r:['R11a'], ch:['c1'], al:'I1b', alo:24,
+ t:'-np / --parallel · -cb',
+ e:'llama-server 开 N 个 slot，把多个请求的 decode 合并到同一步 —— 权重读取由 N 个请求分摊。',
+ tag:'N 个 slot 共享 -c 决定的 KV cache 总量',
+ d: S('参数', '<p>llama-server：<code>-np N</code> 开 N 个 slot（并行序列）；<code>-cb</code> 连续批处理（server 默认开启）。多个 slot 的 decode 被合并到同一次 llama_decode → 权重读取由 N 个请求分摊。</p>')
+  + S('注意', '<p>N 个 slot 共享 <code>-c</code> 决定的 KV cache 总量（启动日志会打印每个 slot 的 n_ctx）。并发上不去时先检查：slot 数、每个 slot 的上下文、KV cache 容量（-c、-ctk/-ctv）。</p>')},
+{id:'K4', k:'knob', r:['R9','R11a'], ch:['c2'], usr:['T2'], al:'I2a', alo:40,
+ t:'-ctk / -ctv（KV cache 类型）',
+ e:'默认 f16；q8_0 约减半、q4_0 约降到 1/4：容量与 t ≤ pos 扫描带宽同时下降。量化 V 通常需要同时开启 -fa。',
+ tag:'模型侧：优先选 GQA 模型（GGUF attention.head_count_kv）',
+ d: S('参数', '<p><code>-ctk / -ctv</code>（--cache-type-k / --cache-type-v）：默认 f16；可选 q8_0、q4_0 等。</p>')
+  + S('效果', UL(['KV cache 容量与 t ≤ pos 的扫描带宽同时下降；长对话的降速减缓。','量化 V 通常需要同时开启 -fa。']))
+  + S('模型侧', '<p>优先选择 GQA 模型：GGUF 元数据 <code>&lt;arch&gt;.attention.head_count_kv</code> 小于 <code>head_count</code>。对应你的结论 T2。</p>')},
+{id:'K5', k:'knob', r:['R12'], ch:['c3'], al:'I3',
+ t:'-c / n_ctx（= KV cache 预留量）',
+ e:'KV cache = 2·n_layers·n_ctx·kv_dim·bytes，启动即分配。-c 过大 → 挤占权重显存 → -ngl 被迫降低 → 退回 DDR 带宽。',
+ tag:'Llama-3 8B f16：-c 8192 ≈ 1 GiB ｜ 131072 ≈ 16 GiB',
+ d: S('说明', '<p>KV cache = <code>2·n_layers·n_ctx·kv_dim·bytes</code>，启动时按 -c 一次分配（R12 已确认）。</p>')
+  + S('Llama-3 8B（f16）', T([['-c','KV cache（K+V）'],['4096','0.5 GiB'],['8192','1 GiB'],['32768','4 GiB'],['131072','16 GiB']]))
+  + S('连锁影响', '<p>-c 过大 → KV cache 挤占 VRAM → 放不下全部层 → -ngl 被迫降低 → 留在 CPU 的层受 DDR 带宽限制 → decode 速度下降约一个数量级。原则：按业务实际需要的“上下文 × 并发”设置 -c，而不是按模型上限。</p>')},
+{id:'K6', k:'knob', r:['R11a'], gap:10,
+ t:'看日志的三个问题（R11a）',
+ e:'1 权重是否全部在同一块高速内存？(-ngl)　2 KV cache 多大、能否更小？(-c, -ctk/-ctv, GQA)　3 调度粒度？(-ub, -np)',
+ tag:'prompt eval → TTFT ｜ eval → TPOT',
+ d: S('R11a 的三个问题', UL(['<b>权重位置</b>：是否 100% 在同一块高速内存？（-ngl）','<b>KV cache 吞吐</b>：上下文用满时 KV cache 多大？是否 GQA、是否量化？（-c、-ctk/-ctv）','<b>调度粒度</b>：ub 多大？单 slot 串行还是多 slot 连续批处理？（-ub、-np）']))
+  + S('日志对应', T([['日志','阶段','指标'],['prompt eval time','prefill','TTFT'],['eval time','decode','TPOT']]))
+  + S('下一步', '<p>把这三个问题用在你的 llama.cpp 推理 API 项目的启动参数与日志上（R12 的提议之一）。</p>')},
+];
+
+// ─── edges: a → b ───────────────────────────────────────────────────────
+const E = [
+{a:'A1', b:'A2', k:'data', l:'', r:'R2', route:'ch', cx:9, s:'ll', why:'分词结果是 int 数组；服务化时在这里与其他请求组成 batch。'},
+{a:'A1', b:'A1b', k:'birth', l:'GPU 等待分词 = 空转', r:'R5', ch:'c0', why:'分词留在 GPU 的关键路径上会让 GPU 空转；在不把分词放到 GPU 的前提下，办法是把它移出关键路径 —— 流水线重叠。'},
+{a:'A2', b:'A3', k:'data', l:'[B,S] int32', r:'R2', why:'只有整数经过 PCIe；gather 在 GPU 上完成。'},
+{a:'A3', b:'B1', k:'data', l:'x[dim]', r:'R2', route:'ch', cx:270, s:'rl', to:-.3, why:'embedding 行就是第 0 层的残差流 x；rmsnorm 后成为 xb，输入 QKV 投影。'},
+{a:'A4', b:'A3', k:'data', l:'forward(token, pos)', r:'R9', s:'tb', why:'generate() 每轮调用一次 forward：从 embedding 开始，把一个 token 送过全部 n_layers 层。'},
+{a:'B1', b:'B3', k:'data', l:'xout = KV cache 槽位', r:'R9', why:'s->k / s->v 在 matmul 之前就指向了 key_cache[l][pos]，所以 K、V 计算完成时已经在 KV cache 里。'},
+{a:'B3', b:'B2', k:'data', l:'原地旋转', r:'R9', why:'RoPE 直接改写槽位里的 k（以及 s->q），KV cache 存的是旋转后的 K。'},
+{a:'B2', b:'B4', k:'data', l:'', r:'R7'},
+{a:'B4', b:'B5', k:'data', l:'每头独立', r:'R9', why:'头与头之间没有依赖 → #pragma omp parallel for。'},
+{a:'B5', b:'B6', k:'data', l:'xb → Wo', r:'R9'},
+{a:'B6', b:'B1', k:'data', l:'l++ 下一层', r:'R8', route:'ch', cx:305, s:'ll', fo:-.2, to:.3, ld:[-2, 0], why:'同一段代码执行 n_layers 遍：只有权重基址（w->wq + l·dim·dim）和 KV cache 基址（loff）随 l 偏移；激活 buffer 只有 1 份，被逐层覆写。n_layers 是深度，不是 batch。'},
+{a:'B6', b:'B7', k:'data', l:'n_layers 层结束', r:'R6'},
+{a:'B7', b:'A4', k:'data', l:'next token', r:'R6', route:'ch', cx:270, s:'lr', why:'采样出的 token 成为下一次 forward 的输入 —— 自回归。'},
+{a:'B3', b:'C6', k:'data', l:'写第 pos 行', r:'R6', route:'ch', cx:643, s:'rl', to:-.3, why:'追加：每层写一行 kv_dim 个数，只写一次。'},
+{a:'C6', b:'B5', k:'data', l:'读 0..pos 行', r:'R6', route:'ch', cx:630, s:'lr', fo:.25, why:'历史 K/V 在每一步都被重新读取 —— 这是缓存它的原因，也是它成为带宽瓶颈的原因。'},
+{a:'C1', b:'C3', k:'data', l:'S 行', r:'NOTE'},
+{a:'C2', b:'C3', k:'data', l:'1 行', r:'NOTE', s:'tb'},
+{a:'C4', b:'C6', k:'cross', l:'写入后不再变化', r:'NOTE', s:'tb', ch:'c2', why:'causal 性质保证历史行不会变化，KV cache 才是精确缓存而不是近似。'},
+{a:'B5', b:'C4', k:'cross', l:'mask = 循环上界', r:'NOTE', route:'ch', cx:656, s:'rl', fo:.38, ch:'c2', why:'llama2.c 不需要 −∞ 矩阵：未来行没有写入，也不会被循环读到。causal 性质在这里以“循环边界 t ≤ pos”的形式实现。'},
+// exposes
+{a:'C1', b:'E4', k:'expose', l:'S 很大（32K）', r:'R3', ch:'c4', why:'prefill 耗时 ∝ S（attention 部分 ∝ S²）；一个长 prompt 会连续占用 GPU 几百 ms。'},
+{a:'C2', b:'E1', k:'expose', l:'GEMV：每个权重只用 1 次', r:'R8', ch:'c1', to:-.25, why:'decode 每读 2 字节权重只做 2 FLOP，计算单元在等内存。'},
+{a:'C5', b:'E1', k:'expose', l:'每 token 读一遍全部权重', r:'R8', ch:'c1', to:.28, why:'权重总量远大于片上 SRAM：每个 token 都要从 HBM/DRAM 重新读一遍。'},
+{a:'C6', b:'E2', k:'expose', l:'∝ 上下文 × 并发；每步扫 0..pos', r:'R9', ch:'c2', fo:-.15, why:'KV cache 大小与上下文、并发成正比；每个 decode 步都要把 0..pos 行全部读一遍。'},
+{a:'C6', b:'E3', k:'expose', l:'calloc(max_seq_len)', r:'R11a', ch:'c3', fo:.32, why:'单序列教学代码按最长可能一次预留 —— 服务化后每个序列都这样做会浪费大量显存。'},
+// motivates
+{a:'E4', b:'I4a', k:'birth', l:'切块 + 与 decode 混合调度', r:'R3', ch:'c4', fo:-.2, why:'不能让一个请求占用整步：为每步设定 token 预算，长 prompt 分多步处理，decode 每步都能被调度。'},
+{a:'E4', b:'I4b', k:'birth', l:'[S,S] 不写回 HBM', r:'NOTE', ch:'c4', fo:.3, why:'平方级的是中间分数矩阵；只要它在 SRAM 里分块算完、不写回 HBM，显存开销就只剩线性部分。'},
+{a:'E1', b:'I1a', k:'birth', l:'一次读取服务 B 个请求', r:'R8', ch:'c1', fo:-.05, to:-.2, why:'读取权重是固定成本，计算开销很小 ⇒ 让更多行共享这一次读取。'},
+{a:'RF', b:'I1a', k:'birth', l:'算术强度 ≈ B', r:'NOTE', ch:'c1', to:.3, why:'B 行共享一次权重读取，FLOP/Byte ≈ B；B 接近拐点（约 150+）时才从带宽受限转为算力受限。'},
+{a:'I1a', b:'I1b', k:'birth', l:'等待最慢者 → 按步调度', r:'R11a', ch:'c1', why:'static batching 中先结束的请求占着位置空等；按 iteration 调度让位置立即复用。'},
+{a:'RF', b:'E2', k:'cross', l:'但 KV 不能分摊', r:'NOTE', ch:'c2', why:'权重被所有序列共享；KV cache 是每个序列私有的。batch 越大，KV 读取占比越高（Llama-3 8B @8K：B≈15 时与权重持平）。'},
+{a:'E2', b:'I2a', k:'birth', l:'训练期：减少 KV 头', r:'R11b', ch:'c2', fo:-.2, why:'KV cache 宽度 = n_kv_heads × head_size；从模型结构上减少 KV 头最彻底。'},
+{a:'E2', b:'I2b', k:'birth', l:'推理期：减少每元素字节', r:'R9', ch:'c2', fo:.25, why:'不改模型时，KV cache 字节 = 元素数 × sizeof(dtype)，能压缩的只有 dtype。'},
+{a:'E3', b:'I3', k:'birth', l:'按块分配 + 页表', r:'R11a', ch:'c3', why:'按最大长度连续预留，相当于没有虚拟内存的操作系统；分页 + 页表是这个问题的标准解法。'},
+// relates
+{a:'E1', b:'I4b', k:'cross', l:'同一原理：留在 SRAM', r:'NOTE', ch:'c4', fo:-.4, why:'HBM 慢、SRAM 快但小 ⇒ 能在 SRAM 里完成的计算就不要写回 HBM。FlashAttention 与“decode 受带宽限制”来自同一个硬件事实。'},
+{a:'K5', b:'K2', k:'cross', l:'-c 过大 → 挤占权重 → 掉层', r:'R12', ch:'c3', route:'ch', cx:2046, s:'rr', why:'KV cache 与权重共用同一块 VRAM：-c 预留越多，能放到 GPU 的层越少，留在 CPU 的层受 DDR 带宽限制。'},
+// maps to
+{a:'I4a', b:'K1', k:'land', l:'块大小 = -ub', r:'R11a', ch:'c4', to:-.2, why:'llama.cpp 把一次 llama_decode 的 token 按 -ub 切成 micro-batch 依次计算。'},
+{a:'I4b', b:'K1', k:'land', l:'-fa', r:'NOTE', ch:'c4', to:.28, why:'llama.cpp 的 FlashAttention 开关。'},
+{a:'E1', b:'K2', k:'land', l:'先保证权重全部在 VRAM', r:'R9', ch:'c1', route:'gap', gap:['I1a','I1b'], ld:[-62, 0], why:'decode 速度上限 = 带宽 ÷ 字节；任何一层留在更慢的内存里，整条流水线都按它的速度运行。'},
+{a:'I1b', b:'K3', k:'land', l:'slots', r:'R11a', ch:'c1', why:'llama-server 的 slot 对应连续批处理中的一个位置。'},
+{a:'I2a', b:'K4', k:'land', l:'选 GQA 模型', r:'R11b', ch:'c2', to:-.2, why:'GQA 是模型属性，推理期无法开启 —— 只能在选择模型时决定。'},
+{a:'I2b', b:'K4', k:'land', l:'-ctk / -ctv q8_0', r:'R9', ch:'c2', to:.28, why:'llama.cpp 的 KV cache 元素类型参数。'},
+{a:'I3', b:'K5', k:'land', l:'池大小 = -c', r:'R12', ch:'c3', why:'llama.cpp 的 KV cache 池在启动时按 -c 一次分配。'},
+];
+
+// ─── layout ─────────────────────────────────────────────────────────────
+const COLS = [
+  {x:20,   w:220, top:74,  ids:['A1','A1b','A2','A3','A4','LEG']},
+  {x:316,  w:290, top:118, ids:['B1','B3','B2','B4','B5','B6','B7']},
+  {x:670,  w:286, top:74,  ids:['C1','C3','C2','C5','C6','C4','USR']},
+  {x:1072, w:252, top:74,  ids:['E4','E1','RF','E2','E3','P3','P1']},
+  {x:1420, w:270, top:74,  ids:['I4a','I4b','I1a','I1b','I2a','I2b','I3','P2']},
+  {x:1776, w:250, top:74,  ids:['K1','K2','K3','K4','K5','K6']},
+];
+const HEADS = [
+  [20,  '01', 'Host / CPU 侧', 'tokenizer · batch · embedding · 驱动循环'],
+  [316, '02', 'Transformer Block', '同一段代码 × n_layers，串行执行'],
+  [670, '03', 'Prefill · Decode · KV cache', '同一个计算，每步处理的行数不同'],
+  [1072,'04', '瓶颈', '规模上来后暴露的硬件 / 调度约束'],
+  [1420,'05', '优化方案', '针对左侧瓶颈的工程解法'],
+  [1776,'06', 'llama.cpp 参数', '你的项目中对应的参数与日志'],
+];
+const BW = 2080, GAP = 26, FRAME = {x:300, w:322, top:74};
+const KIND = {mech:['MECHANISM','代码里实际发生的事'], neck:['BOTTLENECK','规模上来后暴露的约束'], birth:['OPTIMIZATION','针对瓶颈的工程方案'], knob:['LLAMA.CPP','在 llama.cpp 中对应的参数'], note:['NOTE','对照本地 run.c 与实测的补充'], park:['PARKED','提到但未展开'], next:['NEXT','下一步可以展开的话题'], usr:['TAKEAWAY','你的结论'], legend:['LEGEND','图例']};
+const EK = {data:['data','数据流'], expose:['exposes','暴露瓶颈'], birth:['motivates','引出优化'], cross:['relates','关联'], land:['maps to','对应参数']};
+
+const byId = Object.fromEntries(N.map(n => [n.id, n]));
+const ri = r => ROUNDS.indexOf(r);
+const board = $('#board'), vis = $('#vis'), flow = $('#flow'), hits = $('#hits'), wires = $('#wires');
+const viewport = $('#viewport'), sizer = $('#sizer'), drawer = $('#drawer'), stage = $('#stage');
+let BH = 1400, Z = 1;
+
+for (const [x, num, t, s] of HEADS){
+  const h = document.createElement('div'); h.className = 'colh'; h.style.left = x + 'px';
+  h.innerHTML = `<span class="num">${num}</span><div><span class="t">${t}</span><small>${s}</small></div>`; board.appendChild(h);
+}
+const frame = document.createElement('div'); frame.className = 'frame';
+frame.innerHTML = '<div class="ft">× n_layers · Transformer Block（串行）</div><div class="fm"><b>R8</b>n_layers 是深度，不是 batch</div><div class="fn">每层独立权重 + 独立一层 KV cache；激活 buffer 只有 1 份，逐层覆写</div>';
+board.appendChild(frame);
+const park = document.createElement('div'); park.className = 'park';
+park.innerHTML = '<div class="ft">PARKED · 提到但未展开</div>';
+board.appendChild(park);
+
+const chipsOf = n => (n.r || []).filter(x => x !== 'NOTE').map(x => {
+  const f = (n.fix || []).find(v => v[0] === x);
+  return f ? `<span class="b ${f[1] ? 'fix' : 'ok'}">${x}</span>` : `<span class="b">${x}</span>`;
+}).concat((n.usr || []).map(x => `<span class="b u">${x}</span>`))
+  .concat((n.r || []).includes('NOTE') && n.k !== 'note' ? ['<span class="b n">NOTE</span>'] : []);
+const fixHTML = n => (n.fix || []).map(([r, no, yes]) => no
+  ? `<div class="c-fix"><b>${r}</b><s>${no}</s> → ${yes}</div>`
+  : `<div class="c-fix ok"><b>${r}</b>${yes}</div>`).join('');
+const colOf = {};
+COLS.forEach(c => c.ids.forEach(id => colOf[id] = c));
+for (const n of N){
+  const c = colOf[n.id], el = document.createElement('div');
+  el.className = `card k-${n.k}`; el.style.left = c.x + 'px'; el.style.width = c.w + 'px'; el.dataset.id = n.id;
+  el.innerHTML = `<div class="c-head"><span class="c-kind">${KIND[n.k][0]}</span>${chipsOf(n).join('')}</div>`
+    + `<div class="c-title">${n.t}</div>`
+    + `<div class="c-ess">${n.html || n.e}</div>`
+    + (n.tag ? `<div class="c-tag">${n.tag}</div>` : '')
+    + fixHTML(n);
+  el.addEventListener('click', ev => { ev.stopPropagation(); if (n.k !== 'legend') select(n.id, false); });
+  board.appendChild(el); n.el = el;
+}
+board.querySelectorAll('.usr-l').forEach(l => l.addEventListener('click', ev => {
+  ev.stopPropagation(); setFilter('list:' + l.dataset.hl);
+}));
+
+function layout(){
+  for (const col of COLS){
+    let y = col.top;
+    for (const id of col.ids){
+      const n = byId[id], el = n.el;
+      let yy = y + (n.gap || 0);
+      if (n.al) yy = Math.max(yy, byId[n.al].el.offsetTop + (n.alo || 0));
+      if (id === 'B7'){ const b6 = byId.B6.el; yy = Math.max(yy, b6.offsetTop + b6.offsetHeight + 84); }
+      el.style.top = yy + 'px';
+      y = yy + el.offsetHeight + GAP;
+    }
+  }
+  const e3 = byId.E3.el, i3 = byId.I3.el;
+  const parkY = Math.max(e3.offsetTop + e3.offsetHeight, i3.offsetTop + i3.offsetHeight) + 66;
+  byId.P3.el.style.top = parkY + 'px';
+  byId.P2.el.style.top = parkY + 'px';
+  byId.P1.el.style.top = (parkY + byId.P3.el.offsetHeight + 22) + 'px';
+  const b6 = byId.B6.el;
+  Object.assign(frame.style, {left: FRAME.x + 'px', top: FRAME.top + 'px', width: FRAME.w + 'px', height: (b6.offsetTop + b6.offsetHeight + 22 - FRAME.top) + 'px'});
+  const ps = ['P3','P1','P2'].map(id => byId[id].el);
+  const px0 = Math.min(...ps.map(e => e.offsetLeft)) - 14, py0 = Math.min(...ps.map(e => e.offsetTop)) - 26;
+  const px1 = Math.max(...ps.map(e => e.offsetLeft + e.offsetWidth)) + 14, py1 = Math.max(...ps.map(e => e.offsetTop + e.offsetHeight)) + 14;
+  Object.assign(park.style, {left: px0 + 'px', top: py0 + 'px', width: (px1 - px0) + 'px', height: (py1 - py0) + 'px'});
+  BH = Math.max(...N.map(n => n.el.offsetTop + n.el.offsetHeight), py1) + 50;
+  board.style.width = BW + 'px'; board.style.height = BH + 'px';
+  wires.setAttribute('width', BW); wires.setAttribute('height', BH);
+}
+
+// ─── edge geometry ──────────────────────────────────────────────────────
+const bx = id => { const e = byId[id].el; return {x:e.offsetLeft, y:e.offsetTop, w:e.offsetWidth, h:e.offsetHeight}; };
+function anc(b, s, o){
+  if (s === 'r') return {x:b.x + b.w, y:b.y + b.h * (.5 + o), dx:1, dy:0};
+  if (s === 'l') return {x:b.x, y:b.y + b.h * (.5 + o), dx:-1, dy:0};
+  if (s === 't') return {x:b.x + b.w * (.5 + o), y:b.y, dx:0, dy:-1};
+  return {x:b.x + b.w * (.5 + o), y:b.y + b.h, dx:0, dy:1};
+}
+function autoS(A, B){
+  if (B.x >= A.x + A.w - 4) return 'rl';
+  if (A.x >= B.x + B.w - 4) return 'lr';
+  return B.y > A.y ? 'bt' : 'tb';
+}
+function bez(p0, c1, c2, p3, t){
+  const u = 1 - t;
+  return {x:u*u*u*p0.x + 3*u*u*t*c1.x + 3*u*t*t*c2.x + t*t*t*p3.x, y:u*u*u*p0.y + 3*u*u*t*c1.y + 3*u*t*t*c2.y + t*t*t*p3.y};
+}
+function geom(e){
+  const A = bx(e.a), B = bx(e.b), s = e.s || autoS(A, B);
+  const p0 = anc(A, s[0], e.fo || 0), p3 = anc(B, s[1], e.to || 0);
+  let d, L, cls = 'wrap';
+  if (e.route === 'ch'){
+    const x = e.cx, r = 9, sy = p3.y >= p0.y ? 1 : -1, s0 = x >= p0.x ? 1 : -1, s1 = p3.x >= x ? 1 : -1;
+    d = `M${p0.x},${p0.y} H${x - s0*r} Q${x},${p0.y} ${x},${p0.y + sy*r} V${p3.y - sy*r} Q${x},${p3.y} ${x + s1*r},${p3.y} H${p3.x}`;
+    L = {x, y:(p0.y + p3.y) / 2}; cls = 'vert';
+  } else if (e.route === 'gap'){
+    const g1 = bx(e.gap[0]), g2 = bx(e.gap[1]), g = (g1.y + g1.h + g2.y) / 2;
+    const y0 = Math.min(Math.max(g, A.y + 10), A.y + A.h - 10), y3 = Math.min(Math.max(g, B.y + 10), B.y + B.h - 10);
+    const xl = g1.x - 8, xr = g1.x + g1.w + 8;
+    d = `M${p0.x},${y0} C${p0.x + 26},${y0} ${xl - 26},${g} ${xl},${g} L${xr},${g} C${xr + 26},${g} ${p3.x - 26},${y3} ${p3.x},${y3}`;
+    L = {x:(xl + xr) / 2, y:g}; cls = '';
+  } else if (s === 'bt' || s === 'tb'){
+    d = `M${p0.x},${p0.y} C${p0.x},${p0.y + p0.dy*14} ${p3.x},${p3.y + p3.dy*14} ${p3.x},${p3.y}`;
+    L = {x:p0.x + 9, y:(p0.y + p3.y) / 2}; cls = 'side';
+  } else {
+    const k = Math.max(26, Math.min(150, Math.hypot(p3.x - p0.x, p3.y - p0.y) * .42));
+    const c1 = {x:p0.x + p0.dx*k, y:p0.y + p0.dy*k}, c2 = {x:p3.x + p3.dx*k, y:p3.y + p3.dy*k};
+    d = `M${p0.x},${p0.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${p3.x},${p3.y}`;
+    L = bez(p0, c1, c2, p3, e.lt ?? .5);
+    L.mw = Math.max(56, Math.min(140, Math.abs(p3.x - p0.x) - 10));
+  }
+  if (e.ld) L = {...L, x:L.x + e.ld[0], y:L.y + e.ld[1]};
+  return {d, L, cls};
+}
+const NS = 'http://www.w3.org/2000/svg';
+function drawEdges(){
+  vis.innerHTML = ''; hits.innerHTML = '';
+  board.querySelectorAll('.wl').forEach(x => x.remove());
+  E.forEach((e, i) => {
+    const {d, L, cls} = geom(e);
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d); p.setAttribute('class', `w ${e.k}`); p.setAttribute('marker-end', `url(#m-${e.k})`);
+    vis.appendChild(p); e.p = p;
+    const h = document.createElementNS(NS, 'path'); h.setAttribute('d', d);
+    h.addEventListener('click', ev => { ev.stopPropagation(); openEdge(i); });
+    hits.appendChild(h);
+    e.lab = null;
+    if (e.l){
+      const lab = document.createElement('div');
+      lab.className = `wl ${e.k} ${cls}`; lab.innerHTML = e.l;
+      lab.style.left = L.x + 'px'; lab.style.top = L.y + 'px';
+      if (L.mw) lab.style.maxWidth = L.mw + 'px';
+      lab.addEventListener('click', ev => { ev.stopPropagation(); openEdge(i); });
+      board.appendChild(lab); e.lab = lab;
+    }
+  });
+}
+
+// ─── view state ─────────────────────────────────────────────────────────
+const st = {sel:null, filt:null, round:-1};
+function filterSets(f){
+  if (f.startsWith('list:')){ const ids = new Set(['USR', ...f.slice(5).split(',')]); return {n:ids, e:new Set(E.filter(e => ids.has(e.a) && ids.has(e.b)))}; }
+  if (f === 'turn') return {n:new Set(N.filter(n => (n.fix || []).length).map(n => n.id)), e:new Set()};
+  if (f === 'note') return {n:new Set(N.filter(n => n.k === 'note' || (n.r || []).includes('NOTE')).map(n => n.id)), e:new Set(E.filter(e => e.r === 'NOTE'))};
+  if (f === 'usr') return {n:new Set(['USR', ...N.filter(n => (n.usr || []).length).map(n => n.id)]), e:new Set()};
+  return {n:new Set(N.filter(n => (n.ch || []).includes(f)).map(n => n.id)), e:new Set(E.filter(e => e.ch === f))};
+}
+function apply(){
+  let hn = null, he = null;
+  if (st.sel){
+    hn = new Set([st.sel]); he = new Set();
+    for (const e of E) if (e.a === st.sel || e.b === st.sel){ he.add(e); hn.add(e.a); hn.add(e.b); }
+  } else if (st.filt){ const s = filterSets(st.filt); hn = s.n; he = s.e; }
+  const R = st.round;
+  for (const n of N){
+    const c = n.el.classList, rs = (n.r || []).map(ri), first = rs.length ? Math.min(...rs) : 0;
+    c.toggle('fut', R >= 0 && first > R);
+    c.toggle('cur', R >= 0 && rs.includes(R));
+    c.toggle('dim', !!hn && !hn.has(n.id) && n.k !== 'legend');
+    c.toggle('sel', st.sel === n.id);
+  }
+  flow.innerHTML = '';
+  for (const e of E){
+    const fut = R >= 0 && ri(e.r) > R, cur = R >= 0 && ri(e.r) === R, dim = !!he && !he.has(e);
+    e.p.classList.toggle('fut', fut); e.p.classList.toggle('dim', dim);
+    if (e.lab){ e.lab.classList.toggle('fut', fut); e.lab.classList.toggle('dim', dim); }
+    if ((he && he.has(e)) || (cur && !dim)){
+      const c = e.p.cloneNode(); c.setAttribute('class', `w ${e.k}`); c.removeAttribute('marker-end'); flow.appendChild(c);
+    }
+  }
+  document.querySelectorAll('#flt button').forEach(b => b.classList.toggle('on', st.filt ? b.dataset.f === st.filt : (b.dataset.f === 'all' && !st.sel)));
+  document.querySelectorAll('#tl button').forEach(b => b.classList.toggle('on', +b.dataset.i === R));
+}
+function caption(){
+  const cap = $('#cap');
+  if (st.round < 0){ cap.innerHTML = '点击任意轮次，查看该轮的问题如何引出下一轮（黄框 = 本轮涉及，变暗 = 尚未出现）；▶ 回放从 R1 依次到 NOTE。'; return; }
+  const r = ROUNDS[st.round], [q, a, nx] = RINFO[r], t = TURN_R[r];
+  const tag = t ? `<span class="tg ${t === 'ok' ? 'ok' : ''}">${t === 'ok' ? '确认' : '纠偏'}</span>` : '';
+  cap.innerHTML = `<span class="r">${r}</span>${tag}<span class="k">Q</span>${esc(q)}<span class="k">A</span>${a}<span class="k">Next</span>${nx}`;
+}
+function select(id, center){
+  st.sel = id; st.filt = null; apply(); openNode(byId[id]);
+  if (center) centerOn(id);
+}
+function setFilter(f){
+  st.sel = null; st.filt = (f === 'all' || st.filt === f) ? null : f;
+  drawer.classList.remove('open'); apply();
+}
+function setRound(i){ st.round = i; st.sel = null; drawer.classList.remove('open'); caption(); apply(); }
+function clearAll(){ st.sel = null; st.filt = null; drawer.classList.remove('open'); apply(); }
+
+// ─── drawer ─────────────────────────────────────────────────────────────
+function relHTML(list, dir){
+  if (!list.length) return '<p style="color:#8b949e">（无）</p>';
+  return list.map(e => {
+    const o = byId[dir === 'in' ? e.a : e.b];
+    return `<a data-go="${o.id}"><span class="ek ${e.k}">${EK[e.k][0]}</span>${e.l ? e.l + '　' : ''}${dir === 'in' ? '← ' : '→ '}<b>${o.t}</b>${e.why ? `<span class="why">${e.why}</span>` : ''}</a>`;
+  }).join('');
+}
+function bindRel(){
+  drawer.querySelectorAll('[data-go]').forEach(a => a.addEventListener('click', () => select(a.dataset.go, true)));
+  drawer.querySelector('.x').addEventListener('click', clearAll);
+}
+function openNode(n){
+  const ins = E.filter(e => e.b === n.id), outs = E.filter(e => e.a === n.id);
+  drawer.className = `open k-${n.k}`;
+  drawer.innerHTML = `<button class="x">关闭 ✕</button><div class="kind">${KIND[n.k][0]} · ${KIND[n.k][1]}</div><h2>${n.t}</h2><div class="rchips">${chipsOf(n).join('')}</div>`
+    + (n.html ? `<div class="d-sec">${n.html}</div>` : `<p>${n.e}</p>`)
+    + (n.d || '')
+    + S('上游（输入）', `<div class="rel">${relHTML(ins, 'in')}</div>`)
+    + S('下游（引出）', `<div class="rel">${relHTML(outs, 'out')}</div>`);
+  drawer.scrollTop = 0; bindRel();
+  drawer.querySelectorAll('.usr-l').forEach(l => l.addEventListener('click', () => setFilter('list:' + l.dataset.hl)));
+}
+function openEdge(i){
+  const e = E[i], A = byId[e.a], B = byId[e.b];
+  st.sel = null; st.filt = null; apply();
+  for (const n of N) n.el.classList.toggle('dim', n !== A && n !== B && n.k !== 'legend');
+  for (const x of E){ x.p.classList.toggle('dim', x !== e); if (x.lab) x.lab.classList.toggle('dim', x !== e); }
+  flow.innerHTML = ''; const c = e.p.cloneNode(); c.removeAttribute('marker-end'); flow.appendChild(c);
+  drawer.className = 'open';
+  drawer.innerHTML = `<button class="x">关闭 ✕</button><div class="kind">EDGE · ${EK[e.k][0]} · ${EK[e.k][1]}${e.r ? ' · ' + e.r : ''}</div><h2>${A.t} → ${B.t}</h2>`
+    + (e.l ? `<p><b>${e.l}</b></p>` : '')
+    + `<div class="aside"><b>动因：</b>${e.why || '数据按执行顺序流动。'}</div>`
+    + S('两端节点', `<div class="rel"><a data-go="${A.id}"><b>${A.t}</b><span class="why">${A.e || ''}</span></a><a data-go="${B.id}"><b>${B.t}</b><span class="why">${B.e || ''}</span></a></div>`);
+  bindRel();
+}
+
+// ─── zoom / pan ─────────────────────────────────────────────────────────
+function setZoom(z, cx, cy){
+  z = Math.max(.3, Math.min(1.8, z));
+  cx = cx ?? viewport.clientWidth / 2; cy = cy ?? viewport.clientHeight / 2;
+  const bxp = (viewport.scrollLeft + cx) / Z, byp = (viewport.scrollTop + cy) / Z;
+  Z = z; board.style.transform = `scale(${Z})`;
+  sizer.style.width = BW * Z + 'px'; sizer.style.height = BH * Z + 'px';
+  viewport.scrollLeft = bxp * Z - cx; viewport.scrollTop = byp * Z - cy;
+  $('#zl').textContent = Math.round(Z * 100) + '%';
+}
+const fitW = () => { setZoom((viewport.clientWidth - 12) / BW); viewport.scrollTo(0, 0); };
+const fitAll = () => { setZoom(Math.min((viewport.clientWidth - 12) / BW, (viewport.clientHeight - 12) / BH)); viewport.scrollTo(0, 0); };
+function centerOn(id){
+  const el = byId[id].el, vw = viewport.clientWidth - (drawer.classList.contains('open') ? drawer.offsetWidth : 0);
+  viewport.scrollTo({left:(el.offsetLeft + el.offsetWidth / 2) * Z - vw / 2, top:(el.offsetTop + el.offsetHeight / 2) * Z - viewport.clientHeight / 2, behavior:'smooth'});
+}
+$('#zi').onclick = () => setZoom(Z * 1.15);
+$('#zo').onclick = () => setZoom(Z / 1.15);
+$('#fw').onclick = fitW; $('#fa').onclick = fitAll;
+viewport.addEventListener('wheel', ev => {
+  if (!(ev.ctrlKey || ev.metaKey)) return;
+  ev.preventDefault(); const r = viewport.getBoundingClientRect();
+  setZoom(Z * (ev.deltaY < 0 ? 1.1 : 1 / 1.1), ev.clientX - r.left, ev.clientY - r.top);
+}, {passive:false});
+let drag = null;
+viewport.addEventListener('pointerdown', ev => {
+  if (ev.button !== 0 || ev.target.closest('.card, .wl, #hits path')) return;
+  drag = {x:ev.clientX, y:ev.clientY, sl:viewport.scrollLeft, st:viewport.scrollTop, moved:false};
+  viewport.setPointerCapture(ev.pointerId); viewport.classList.add('dragging');
+});
+viewport.addEventListener('pointermove', ev => {
+  if (!drag) return;
+  const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  viewport.scrollLeft = drag.sl - dx; viewport.scrollTop = drag.st - dy;
+});
+viewport.addEventListener('pointerup', () => {
+  if (drag && !drag.moved) clearAll();
+  drag = null; viewport.classList.remove('dragging');
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape'){ stop(); setRound(-1); clearAll(); }
+  if (ev.key === ']' || ev.key === 'ArrowRight' && ev.altKey) setRound(Math.min(ROUNDS.length - 1, st.round + 1));
+  if (ev.key === '[' || ev.key === 'ArrowLeft' && ev.altKey) setRound(Math.max(0, st.round - 1));
+});
+
+// ─── timeline / filters ─────────────────────────────────────────────────
+const tl = $('#tl');
+{ const all = document.createElement('button'); all.textContent = '全部'; all.dataset.i = -1; all.onclick = () => { stop(); setRound(-1); }; tl.appendChild(all); }
+ROUNDS.forEach((r, i) => {
+  if (i){ const a = document.createElement('span'); a.className = 'ar'; a.textContent = '→'; tl.appendChild(a); }
+  const b = document.createElement('button'); b.dataset.i = i; b.textContent = r;
+  if (TURN_R[r]) b.classList.add(TURN_R[r]);
+  b.title = RINFO[r][0] + (TURN_R[r] === 'fix' ? '（纠偏点）' : TURN_R[r] === 'ok' ? '（确认）' : '');
+  b.onclick = () => { stop(); setRound(i); }; tl.appendChild(b);
+});
+let timer = null;
+function stop(){ if (timer){ clearInterval(timer); timer = null; } $('#play').textContent = '▶ 回放'; $('#play').classList.remove('on'); }
+$('#play').onclick = () => {
+  if (timer){ stop(); return; }
+  let i = 0; setRound(0); $('#play').textContent = '⏸ 暂停'; $('#play').classList.add('on');
+  timer = setInterval(() => { i++; if (i >= ROUNDS.length){ stop(); return; } setRound(i); }, 2800);
+};
+const flt = $('#flt');
+FILTERS.forEach(([f, t]) => { const b = document.createElement('button'); b.dataset.f = f; b.textContent = t; b.onclick = () => setFilter(f); flt.appendChild(b); });
+
+// ─── boot ───────────────────────────────────────────────────────────────
+function sizeStage(){ stage.style.height = Math.max(520, window.innerHeight - $('#hdr').offsetHeight - 4) + 'px'; }
+function boot(){ layout(); drawEdges(); sizeStage(); caption(); apply(); fitW(); }
+(document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve()).then(boot);
+window.addEventListener('resize', sizeStage);
+})();
+</script>
+</body>
+</html>

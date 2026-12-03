@@ -26,6 +26,23 @@ are hand-authored/restructured from STUDY_NOTES.md's accumulated Q&A order
 into a pedagogical one-topic-per-page order — no facts beyond what the
 notes contain were introduced.
 
+## Standalone topic pages (专题 · AI Infra 视角)
+
+`content/standalone/*.html` holds self-contained pages (own CSS/JS) that
+don't fit the one-topic-per-page Markdown pipeline. `build.py` copies them
+verbatim into `dist/` (no template, no sidebar); each links back to
+`index.html` and is listed in a separate "专题" section on the index page,
+outside the numbered sequence.
+
+- `inference-map.html` — LLM 推理全景图: an interactive map from `run.c`
+  to inference-serving concerns (prefill/decode, KV cache sizing, batching,
+  PagedAttention, llama.cpp flags). **Different source than the numbered
+  pages**: built from a 12-round study conversation (Gemini) plus Copilot
+  verification against `run.c` (line numbers pinned to
+  karpathy/llama2.c@350e04f) and local measurements; every added or
+  corrected claim is marked `NOTE` on the page. Desktop-first (wide pannable
+  board), unlike the narrow-viewBox SVG diagrams.
+
 ## Page reorganization rationale
 
 STUDY_NOTES.md accumulates in the order topics came up during study
@@ -83,6 +100,7 @@ llama2/llama2c-site/
   content/
     pages.yaml              page order/titles/nav (no prose here)
     pages/NN-slug.md         hand-authored prose per page
+    standalone/*.html        self-contained topic pages, copied verbatim
   templates/
     base.html.jinja, page.html.jinja, index.html.jinja
   static/

@@ -10,6 +10,8 @@ Reads:
                                 one-topic-per-page but no facts invented)
   - static/svg/*.svg          (hand-authored diagrams, inlined into pages via
                                 a `<div data-diagram="slug"></div>` marker)
+  - content/standalone/*.html (self-contained topic pages with their own
+                                CSS/JS, copied verbatim -- not templated)
 
 Writes:
   - dist/index.html
@@ -36,6 +38,7 @@ from pygments.formatters import HtmlFormatter
 ROOT = Path(__file__).resolve().parent.parent
 PAGES_YAML = ROOT / "content" / "pages.yaml"
 PAGES_DIR = ROOT / "content" / "pages"
+STANDALONE_DIR = ROOT / "content" / "standalone"
 TEMPLATES_DIR = ROOT / "templates"
 STATIC_DIR = ROOT / "static"
 SVG_DIR = STATIC_DIR / "svg"
@@ -189,7 +192,11 @@ def main():
         )
         (DIST_DIR / f"{p['slug']}.html").write_text(html, encoding="utf-8")
 
-    print(f"Built {len(pages)} pages + index -> {DIST_DIR}")
+    standalone = sorted(STANDALONE_DIR.glob("*.html"))
+    for f in standalone:
+        shutil.copy2(f, DIST_DIR / f.name)
+
+    print(f"Built {len(pages)} pages + index + {len(standalone)} standalone -> {DIST_DIR}")
 
 
 if __name__ == "__main__":

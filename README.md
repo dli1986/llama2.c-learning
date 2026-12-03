@@ -42,6 +42,8 @@ same Wi-Fi/LAN.
 ```
 content/pages.yaml      page order/titles/nav metadata
 content/pages/*.md       hand-authored prose per page (12 pages)
+content/standalone/*.html  self-contained topic pages (own CSS/JS), copied
+                         verbatim into dist/ -- see SPEC.md
 templates/               Jinja2 templates (base + page + index)
 static/css/style.css     dark theme (adapted from nanogpt-site)
 static/svg/*.svg         hand-authored diagrams (11), narrow viewBox for
