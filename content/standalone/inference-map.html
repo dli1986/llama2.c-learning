@@ -169,7 +169,7 @@ footer{text-align:center;color:var(--dim);font-size:13px;padding:28px 20px 40px;
 <header id="hdr">
   <div class="crumb"><a href="index.html">llama2.c 学习笔记</a> / 专题 · AI Infra 视角</div>
   <h1>LLM 推理全景图：从 llama2.c 到推理引擎</h1>
-  <div class="sub">机制 → 瓶颈 → 优化 → llama.cpp 参数。覆盖与 Gemini 的 R1–R12 对话；代码行号对应 <a href="https://github.com/karpathy/llama2.c/blob/350e04fe35433e6d2941dce5a1f53308f87058eb/run.c" target="_blank" rel="noopener">karpathy/llama2.c@350e04f</a> 的 <code>run.c</code>（点代码标题可跳到 GitHub 对应行）；<code>NOTE</code> 为对照源码与实测的补充，<code>PARKED</code> 为提到但未展开的话题。</div>
+  <div class="sub">机制 → 瓶颈 → 优化 → llama.cpp 参数。覆盖与 Gemini 的 R1–R12 对话；代码行号对应 <a href="https://github.com/karpathy/llama2.c/blob/350e04fe35433e6d2941dce5a1f53308f87058eb/run.c" target="_blank" rel="noopener">karpathy/llama2.c@350e04f</a> 的 <code>run.c</code>（点代码标题可跳到 GitHub 对应行）；<code>NOTE</code> 为对照源码与实测的补充，<code>PARKED</code> 为提到但未展开的话题。配套手算：<a href="hand-calc-llama3-8b.html">Llama-3 8B Q4_0 · 8 GB · 8 路并发</a>。</div>
   <div class="flowline"><span class="m">MECHANISM</span> ─exposes→ <span class="n">BOTTLENECK</span> ─motivates→ <span class="o">OPTIMIZATION</span> ─maps to→ <span class="k">LLAMA.CPP</span>　·　箭头标签 = 触发下一步的约束条件</div>
   <div class="bar"><span class="lbl">对话轮次</span><div class="chips" id="tl"></div><button id="play">▶ 回放</button></div>
   <div class="bar"><span class="lbl">高亮</span><div class="chips" id="flt"></div></div>

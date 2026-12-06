@@ -42,6 +42,14 @@ outside the numbered sequence.
   karpathy/llama2.c@350e04f) and local measurements; every added or
   corrected claim is marked `NOTE` on the page. Desktop-first (wide pannable
   board), unlike the narrow-viewBox SVG diagrams.
+- `hand-calc-llama3-8b.html` — 手算 worksheet: Llama-3 8B Q4_0 on an 8 GB /
+  256 GB/s GPU with 8 concurrent agents (VRAM budget + decode/prefill
+  bounds → llama.cpp flags). Deliberately plain text: the page source is the
+  author's Notepad++-style text (line breaks + tab indentation) inside
+  `<script type="text/plain">`; a few markers (`{{old|new}}`, `NOTE:`, `+ `,
+  `[实测 ...]`, `**...**`, `//`) are styled, tab-separated cells are
+  auto-aligned, and lines starting with `=` align under the `=` above.
+  Shows the corrected sheet, the verbatim original, and the raw source.
 
 ## Page reorganization rationale
 
