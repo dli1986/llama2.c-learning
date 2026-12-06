@@ -74,9 +74,32 @@ footer{padding-top:14px;padding-bottom:40px;color:var(--dim);font-size:13px;line
 带宽	256 GB/s	// 厂商标称，十进制 GB/s
 模型	llama3 8B，GGUF {{Q4_O|Q4_0}}（4bit 量化）
 并发	8 个 jagent	// llama-server -np 8
-+ 单位约定：显存一律用 MiB / GiB，带宽用 GB/s；1 GiB = 1024 MiB = 1.0737 GB
-+ 算耗时要先换成十进制 GB 再除以带宽；参数个数（M / B）乘以每个参数的字节数才是字节
-NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同来源
+NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同来源 ---> 先按 0.1 把单位拆成两步
+
+## 0.1 单位：两步，不要混（补充）
+	+ 第一步：个数 ---> 字节	// 只有这一步用 sizeof(dtype)
+		+ 字节数 = 参数个数 * sizeof(dtype)
+		+ M / B 只是个数的数量级：1M = 10^6 个，1B = 10^9 个  // 8B 的 B 是 Billion，不是 Byte
+		+ fp16	8.03B 个 * 2 B	= 16.06 * 10^9 B
+		+ Q4_0	8.03B 个 * 0.5625 B	= 4.52 * 10^9 B	// 假设每个张量都是 Q4_0
+		+ 本模型	第 1 节逐个张量相加	= 4,653,375,488 B	// output 是 Q6_K，平均 0.58 B / 参数
+	+ 第二步：字节 ---> 换一种写法	// 固定比例，和 dtype 无关
+		+ 十进制	1 MB = 1000^2 B	1 GB = 1000^3 B	// 带宽、文件大小、硬盘
+		+ 二进制	1 MiB = 1024^2 B	1 GiB = 1024^3 B	// nvidia-smi、llama.cpp 日志、malloc
+		+ 1 GiB = 1.0737 GB，1 MiB = 1.048576 MB
+		NOTE: 很多地方把 MiB / GiB 写成 MB / GB（Windows 任务管理器、口头），原手算的 7592MB 其实是 MiB
+	+ 串起来：同一个 4,653,375,488 B
+		+ ÷ 1024^2 = 4438 MiB	---> 跟显存比（MiB）：装不装得下
+		+ ÷ 1000^3 = 4.65 GB	---> 除以带宽（GB/s）：读一遍要多久
+	+ 对照本机 nvidia-smi（RTX 2000 Ada Laptop GPU，空载）
+		+ total 8188 MiB - reserved 232 MiB = free 7956 MiB	// reserved 是驱动和固件占的
+		+ 8188 MiB = 8188 * 1024^2 B ≈ 8.59 * 10^9 B = 8.59 GB	// 换成十进制，数字反而变大
+		+ 显存颗粒容量本来就按 1024 进位：标称 8 GB 的显卡物理上就是 8 GiB = 8192 MiB
+		NOTE: “标称 8 GB、系统里只有 7.45 GiB” 说的是硬盘 / U 盘（厂商按十进制标），显存和内存不是这样
+		+ 带宽 = 16 Gbps * 128 bit / 8 = 256 GB/s	// CUDA 读出：显存时钟 8001 MHz * 2 = 16 Gbps，位宽 128 bit
+		+ CUDA 可用 = 7096 MiB	// WSL2 实测 cuMemGetInfo，也就是 llama.cpp 启动日志里的 “MiB free”
+		NOTE: 预算要按 CUDA 可用算，不能按 nvidia-smi 的 total / free
+		NOTE: 7096 比原手算的 7592 少 496 MiB ---> 在 WSL2 里跑，第 4 节剩下的 1260 MiB 只有 764 MiB
 
 ## 1. 静态权重：需要铭记都是 dim 维度，不是 ctx，也不是槽位 slot
 承接词表（embedding 输出 x [1, 4096]）--->
