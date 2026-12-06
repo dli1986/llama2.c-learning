@@ -65,6 +65,7 @@ footer{padding-top:14px;padding-bottom:40px;color:var(--dim);font-size:13px;line
 <footer>
   <a href="index.html">← 返回 llama2.c 学习笔记</a> · <a href="inference-map.html">LLM 推理全景图</a><br>
   依据：GGUF 量化格式（Q4_0 = 每 32 个权重 18 B，Q6_K = 每 256 个权重 210 B，q8_0 = 每 32 个数 34 B）与 Llama-3 8B 配置（dim 4096 · 32 层 · Q 32 头 / KV 8 头 · FFN 14336 · 词表 128256）。所有 [实测] 项待用 llama.cpp 启动日志和 llama-bench 在本机填写。<br>
+  llama.cpp 的行为（-np 与 KV 的分法、-kvu、-fa auto、计算缓冲按最坏情况预留、llama-server 的 logits 预留、n_kv 补齐到 256）已对照源码 ggml-org/llama.cpp@527b671（2026-12-06）核对。<br>
   “源文本”就是这页的写法：普通换行 + Tab 缩进，可以直接复制回 Notepad++ 继续写。
 </footer>
 
@@ -84,7 +85,7 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 		+ Q4_0	8.03B 个 * 0.5625 B	= 4.52 * 10^9 B	// 假设每个张量都是 Q4_0
 		+ 本模型	第 1 节逐个张量相加	= 4,653,375,488 B	// output 是 Q6_K，平均 0.58 B / 参数
 	+ 第二步：字节 ---> 换一种写法	// 固定比例，和 dtype 无关
-		+ 十进制	1 MB = 1000^2 B	1 GB = 1000^3 B	// 带宽、文件大小、硬盘
+		+ 十进制	1 MB = 1000^2 B	1 GB = 1000^3 B	// 带宽、硬盘容量、Hugging Face 上显示的文件大小
 		+ 二进制	1 MiB = 1024^2 B	1 GiB = 1024^3 B	// nvidia-smi、llama.cpp 日志、malloc
 		+ 1 GiB = 1.0737 GB，1 MiB = 1.048576 MB
 		NOTE: 很多地方把 MiB / GiB 写成 MB / GB（Windows 任务管理器、口头），原手算的 7592MB 其实是 MiB
@@ -131,7 +132,7 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 	NOTE: 4.66 GB 是十进制 GB，换成 MiB 要 ÷ 1.048576，不是 × 1024
 	+ 真正占显存的部分（-ngl 99）：token_embd 只做按行查表，llama.cpp 固定把它放在 CPU 内存
 	+ GPU 权重 = 3926 + 431 + 1 MB = 4358 MB = **4156 MiB**
-	+ [实测 启动日志 CUDA0 model buffer = ____ MiB · CPU model buffer = ____ MiB]
+	+ [实测 启动日志 CUDA0 model buffer size = ____ MiB · CPU_Mapped model buffer size = ____ MiB]
 	剩余 GPU = 7592 - {{4770|4156}} = {{2822MB|3436 MiB}}
 
 ## 2. 静态预留阶段理论计算（KV cache）
@@ -157,18 +158,22 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 		-c 32768 ---> 32768 / 8 = 4096 slots ---> max_sequence_len = 4096
 		kv cache = 32768 * {{64|68}} KiB = {{2GB|2176 MiB}}
 		NOTE: q8_0 每 32 个数存成 32 B（int8）+ 2 B（fp16 scale）= 34 B，sizeof(dtype) = 1.0625
-		+ 量化 V cache 需要 FlashAttention ---> 必须同时加 -fa（新版本可能写作 -fa on，以 --help 为准）
+		+ 量化 V cache 必须用 FlashAttention：当前 llama.cpp 的 -fa 取值 on / off / auto，默认 auto
+		+ V cache 量化时 auto 会自动打开 FA，显式 -fa off 会直接报错 ---> 写 -fa on 最清楚
 	所以核心计算或者权衡计算就是：每个 decode token 的 kv cache 增量，和 ctx（slots）
 	+ 同样约 2 GiB，option B 的上下文是 option A 的两倍
+	+ 显式写 -np 8 时，默认每路一条独立的 KV（kv_unified = false）：每路固定 -c / 8 = 4096，别的路借不走
+	+ 加 -kvu 才是 8 路共用一条 KV；不写 -np（auto）时 llama-server 用 4 路并打开 -kvu
+	+ 两种方式 KV 总预留一样，都是 -c * 每个 token 的增量；区别只在怎么分给各路
 
 ## 4. 根据静态预留理论计算，实际工程选择 option B
-	参数：-ngl 99 -np 8 -c 32768 -ctk q8_0 -ctv q8_0 -fa
+	参数：-ngl 99 -np 8 -c 32768 -ctk q8_0 -ctv q8_0 -fa on
 	每个 slot 预留 kv cache = 32 * 4096 * 1024 * {{1|1.0625}} * 2 = {{256MB|272 MiB}}
 	decode 单个 token 占用 kv 的增量 = 32 * 1 * 1024 * {{1|1.0625}} * 2 = {{64KB|68 KiB}}
 	8 个 slot 合计 = 8 * 272 = {{2048MB|2176 MiB}}
 	剩下给 prefill + decode 的 GPU 显存 = 7592 - {{4770|4156}} - {{2048|2176}} = {{774MB|1260 MiB}}
 	+ 这 1260 MiB 要装下：临时计算缓冲（compute buffer）+ CUDA 运行时开销
-	+ [实测 启动日志 KV buffer = ____ MiB · compute buffer = ____ MiB · 每个 slot 的 n_ctx = ____]
+	+ [实测 llama-server 启动日志：CUDA0 KV buffer size = ____ MiB · CUDA0 compute buffer size = ____ MiB · n_ctx_slot = ____]
 	+ 能不能再加大 -c：1260 - compute buffer - CUDA 开销 ≥ 272 MiB，就能再加 4096 个 token（-c 36864）
 
 ## 5. prefill
@@ -183,17 +188,33 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 		Q 是 32 个头，Qh0 Qh1 Qh2 Qh3 每 4 个头去跟同一组 K V 计算（GQA）
 		Qh0 [1024, 128] * Kᵀ [128, 1024] = [1024, 1024]
 		不开 -fa：32 个头 * 1024 * 1024 * 4（fp32） = 128 MiB
-		加上 FFN 中间临时张量（[1024, 14336] * 2 * 4 B = 112 MiB 等），峰值约 {{350 MiB|0.5 GiB}} < {{774|1260}} MiB
-		+ 最大的一块在最后：logits [1024, 128256] * 4 B = 501 MiB	// 启动时按每个 token 都输出 logits 预留；词表 128K 让它比上面几块都大
-		+ 各层的临时张量用完就复用同一块显存 ---> compute buffer ≈ 最大那一刻，不是全部相加
+		加上 FFN 中间临时张量（[1024, 14336] * 2 * 4 B = 112 MiB 等），峰值约 {{350 MiB|0.2 GiB（估算）}} < {{774|1260}} MiB
+		+ FFN 那一步 gate、up 和两者相乘的结果同时存在：3 * 56 MiB = 168 MiB，比分数矩阵还大
+		+ 各层的临时张量用完就复用同一块显存 ---> 只看一层里同时存在的张量，不是 32 层相加
+		+ logits 只算最后 1 个 token：[1, 128256] * 4 B = 0.5 MiB
+	+ 对照：-ub 512 时同一条 1024 token 分两块（-fa off）
+		+ 第 1 块：[512, 4096] * [4096, 6144] = [512, 6144] ---> Q [512, 4096] K [512, 1024] V [512, 1024]
+			+ 每头 [512, 128] * [128, 512] = [512, 512] ---> 32 头 * fp32 = 32 MiB
+		+ 第 2 块：本块 K V 先写进 cache，再连同前 512 个一起参与 attention
+			+ 每头 [512, 128] * [128, 512 + 512] = [512, 1024] ---> 32 头 * fp32 = 64 MiB
+		+ 分数矩阵峰值 64 MiB，是 -ub 1024 时 128 MiB 的一半
+		+ 第 1 块看第 2 块的那一角全是未来，切块后直接不算：两块合计 512 * 512 + 512 * 1024，比 1024 * 1024 少 1/4
 	如果不开 -fa，也不设 -ub（默认 512），8 个请求一起进来
 		分数矩阵 = n_head * n_kv * n_ub * 4 B
-			= 32 * {{8192 * 8192|32768 * 512}} * 4 = {{8192MB|2 GiB}} > {{774|1260}} MiB ---> 加载时就失败
+			= 32 * {{8192 * 8192|4096 * 512}} * 4 = {{8192MB|256 MiB}} < {{774|1260}} MiB ---> 放得下
 		NOTE: n_ub 是一次送进计算的 token 数（-ub，默认 512），不是 ctx；不设 -ub 也不会出现 8192 * 8192
-		+ 设成 -ub 1024 这块还会翻倍到 4 GiB：-ub 越大 prefill 越快，计算缓冲也越大
-		NOTE: n_kv 是这一步参与 attention 的 KV 条数；8 路并发不会把矩阵 * 8，而是让 n_kv 变大，最坏 = 整个 -c = 32768
+		NOTE: n_kv 取这一路最多能看到的 KV 条数：默认每路独立，最坏 = 每路的 4096；8 路并发不会把矩阵 * 8
+		NOTE: 加 -kvu（8 路共用一条 KV）时 n_kv 最坏 = 整个 -c：32 * 32768 * 512 * 4 = 2 GiB > 1260 MiB ---> 加载时就失败
 		NOTE: llama.cpp 启动时就按最坏情况预留这块缓冲 ---> 放不下会在加载时报错，不是等请求进来才 OOM
-		NOTE: 开 -fa 之后这块矩阵不再整块存在显存里 ---> 这是 option B 必须开 -fa 的第二个原因
+		+ 预留 ≠ 实际：上面 1024 token 的请求实际最多用 128 MiB；按 -ub 1024 预留的是 32 * 1024 * 4096 * 4 = 512 MiB
+		+ -ub 越大 prefill 通常越快，这块预留也和 -ub 成正比
+		NOTE: 这一段只为看清分数矩阵有多大：q8_0 的 V cache 不允许关 -fa
+		NOTE: option B 必须开 -fa 的原因是 q8_0 V cache，不是这块矩阵（默认每路 4096 时它放得下）
+	+ 开 -fa 时的计算缓冲
+		+ 分数矩阵：不存在，在 SRAM 里分块算完就丢
+		+ logits：llama-server 每路只预留 1 个输出 = 8 * 128256 * 4 B = 4 MiB	// llama-bench / llama-cli 按整块 -ub 预留：-ub 1024 时 501 MiB
+		+ 剩下主要是 FFN 那几个临时张量 ---> 估算 0.2 GiB 左右
+		+ [实测 llama-server 启动日志 CUDA0 compute buffer size = ____ MiB]
 	+ prefill 耗时（受算力限制，不能用带宽算）
 		+ 计算量 ≈ 2 * 6.98B * 1024 = 14.3 TFLOP
 		+ 耗时 ≈ 1024 / pp 速度
@@ -205,6 +226,7 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 		kv 增量 32 * 1 * 1024 * {{1|1.0625}} * 2 = {{64KB|68 KiB}}，写入第 1024 个 slot
 		32 个头各自看过去的 k cache（GQA：每 4 个 Q 头共用 1 个 K 头）
 		Qh0 [1, 128] * Kᵀ [128, 1025] = [1, 1025] ---> 之前的 1024 个 + 刚写入的 1 个
+		+ 实现上 n_kv 向上补齐到 256 的倍数（1025 ---> 1280），多出的位置被 mask；最多多读 255 * 68 KiB ≈ 17 MiB，对上限影响 < 1%
 		显存搬运 HBM ---> SRAM
 			每步读取 = GPU 权重 + 这一路的 kv cache
 				= {{4770|4156}} MiB + 1025 * {{64|68}} KiB
@@ -240,8 +262,8 @@ NOTE: 原手算里 MB、GB、参数个数混用，是后面几处偏差的共同
 	+ [实测 一路发 1024 token 的 prompt 时，其他 slot 的 TPOT 尖峰 = ____ ms]
 
 ## 8. 汇总（补充）
-	+ 参数：-ngl 99 -np 8 -c 32768 -ctk q8_0 -ctv q8_0 -fa -ub 1024
-	+ 显存：权重 4156 + KV 2176 + 计算缓冲 ____ + 开销 ____ ≤ 7592 MiB
+	+ 参数：-ngl 99 -np 8 -c 32768 -ctk q8_0 -ctv q8_0 -fa on -ub 1024
+	+ 显存：权重 4156 + KV 2176 + 计算缓冲 ____ + 开销 ____ ≤ CUDA 可用（原手算 7592；WSL2 实测 7096）
 	+ 速度上限：单路 57.8 tok/s（pos 1024） · 8 路合计 415 tok/s（每路 52） · 8 路写满 4096 时每路约 39
 	+ 待实测：上面所有 [实测] 项 ---> 填完得到这台机器的“效率系数”，以后换模型、换参数直接套用
 </script>
