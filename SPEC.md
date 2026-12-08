@@ -50,6 +50,16 @@ outside the numbered sequence.
   `[实测 ...]`, `**...**`, `//`) are styled, tab-separated cells are
   auto-aligned, and lines starting with `=` align under the `=` above.
   Shows the corrected sheet, the verbatim original, and the raw source.
+- `toy-attention-kv.html` — one toy GQA config (4 q heads, 2 kv heads,
+  head_size 2) walked through weight layout/stride → head splitting → GQA →
+  KV cache rows → prefill vs decode in `run.c` → causal mask, ending with a
+  misconception ledger. Same plain-text renderer as the hand-calc page, plus
+  `>>>` REPL lines and `Q:` / `A:` recall lines (answers blurred until
+  clicked). Every quoted source line and every number is printed by
+  `tools/toy-attention-kv/toy_kv.py`, which runs the real `run.c`
+  `forward()`/`sample()` (via `harness.c`, which `#include`s `run.c`) next to
+  the real `model.py`/`export.py`; its output is saved in `toy_kv.out.txt`, and
+  `check_page.py` verifies the page quotes that output verbatim.
 
 ## Page reorganization rationale
 

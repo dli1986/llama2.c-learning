@@ -15,10 +15,11 @@
     {% endfor %}
   </ol>
   <h2 style="font-size:19px;font-weight:600;margin:36px 0 6px;">专题 · AI Infra 视角</h2>
-  <p class="site-subtitle">上面 {{ nav|length }} 页是按 llama2.c 源码逐页阅读；专题把 <code>run.c</code> 的单请求推理放大到推理服务：prefill / decode、KV cache 显存估算、batching 与调度，以及对应的 llama.cpp 参数。内容来自与 Gemini 的专题对话，并对照 <code>run.c</code> 源码与本机实测做了校验（页内以 NOTE 标注）。</p>
+  <p class="site-subtitle">上面 {{ nav|length }} 页是按 llama2.c 源码逐页阅读；专题把 <code>run.c</code> 的单请求推理放大到推理服务：prefill / decode、KV cache 显存估算、batching 与调度，以及对应的 llama.cpp 参数。内容来自学习过程中的专题对话（Gemini、Copilot）和自己的手算，并对照 <code>run.c</code> 源码与本机实测做了校验（页内以 NOTE 标注）。</p>
   <ol class="step-list">
     <li><a href="inference-map.html"><span class="step-badge" style="width:auto;padding:0 10px;border-radius:13px;">专题</span><span>LLM 推理全景图：从 llama2.c 到推理引擎<span class="step-sub">机制 → 瓶颈 → 优化 → llama.cpp 参数 · 交互式全景图，建议在桌面端打开</span></span></a></li>
     <li><a href="hand-calc-llama3-8b.html"><span class="step-badge" style="width:auto;padding:0 10px;border-radius:13px;">手算</span><span>手算：Llama-3 8B Q4_0 · 8 GB 显存 · 256 GB/s · 8 路并发<span class="step-sub">显存账（权重 / KV cache / 计算缓冲）+ 时间账（prefill / decode 上限）→ llama.cpp 参数 · 纯文本推导，含原始记录与修正</span></span></a></li>
+    <li><a href="toy-attention-kv.html"><span class="step-badge" style="width:auto;padding:0 10px;border-radius:13px;">实跑</span><span>Toy 配置走一遍：权重存法 → 切头 → GQA → KV cache → prefill / decode → causal mask<span class="step-sub">真实代码片段 + 同一组 toy 数字从头用到尾 · run.c 逐 token 和 model.py 批量的结果逐项对照 · 纯文本，含回忆题和误解账本</span></span></a></li>
   </ol>
   <p class="source-links">源笔记：<code>/home/dli/llama2.c/STUDY_NOTES.md</code>（WSL，随学习持续更新）&nbsp;·&nbsp;姊妹项目：<a href="{{ nanogpt_link | default('../nanogpt-learning/index.html') }}">nanoGPT 学习笔记</a></p>
 </main>
